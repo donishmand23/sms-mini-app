@@ -233,7 +233,7 @@ export class Relay {
     if (!this.key) throw new ApiError('bad-key');
     const n = b64u(randomBytes(16));
     const body = await seal(this.key, AAD_REQ, JSON.stringify({
-      v: 1, ts: Date.now(), n, initData: (tg && tg.initData) || '', op, args,
+      v: 1, ts: Date.now() + (this.skew || 0), n, initData: (tg && tg.initData) || '', op, args,
     }));
     const res = await fetchT(relayBase(host) + '/v1', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body }, timeout);
     let text;
@@ -250,7 +250,12 @@ export class Relay {
     if (msg && msg.ok === true) return msg.data || {};
     const code = (msg && msg.error) || 'error';
     // Usually a moment of clock skew or a slow relay: try once more with a fresh timestamp.
-    if (code === 'stale' && !retried) return this.callAt(host, op, args, timeout, true);
+    if (code === 'stale' && !retried) {
+      // The phone's clock differs from this device's: adopt the phone's time (the reply is
+      // authenticated, so this can't be forged by the relay) and try again.
+      if (typeof msg.now === 'number' && isFinite(msg.now)) this.skew = msg.now - Date.now();
+      return this.callAt(host, op, args, timeout, true);
+    }
     throw new ApiError(code, (msg && msg.message) || ERROR_TEXT[code] || 'Something went wrong (' + code + ')');
   }
 }
