@@ -45,6 +45,28 @@ function h(tag, props, ...kids) {
   return e;
 }
 
+/**
+ * Makes [parent]'s children match [items] (each {key, sig, build}) touching only what changed, so a
+ * refresh never resets a row the finger is on, the scroll momentum or a text selection.
+ * Returns the keys that were built new.
+ */
+function patch(parent, items) {
+  const old = new Map();
+  for (const el of parent.children) if (el._key != null) old.set(el._key, el);
+  const fresh = new Set();
+  let cur = parent.firstChild;
+  for (const it of items) {
+    let el = old.get(it.key);
+    if (el && el._sig !== it.sig) el = null;
+    if (el) old.delete(it.key);
+    else { el = it.build(); el._key = it.key; el._sig = it.sig; fresh.add(it.key); }
+    if (el === cur) cur = cur.nextSibling;
+    else parent.insertBefore(el, cur);
+  }
+  while (cur) { const n = cur.nextSibling; cur.remove(); cur = n; }
+  return fresh;
+}
+
 // ---------------------------------------------------------------- state
 const S = {
   host: null, relay: null, screen: 'boot',
@@ -53,6 +75,7 @@ const S = {
   chatKey: null, thread: null, threadSig: '', seenIds: new Set(), pending: new Map(), retry: new Map(),
   offline: false, countdown: 0, probing: false,
   picked: null, sending: false,
+  threads: new Map(), justSent: new Set(), atBottom: true,
 };
 let seq = 0;
 
@@ -122,6 +145,7 @@ function paintChrome() {
 let toastTimer;
 function toast(text) {
   const t = $('toast');
+  if (t.parentNode !== $('app')) $('app').append(t);
   t.textContent = text;
   t.classList.add('show');
   clearTimeout(toastTimer);
@@ -139,6 +163,7 @@ function show(name) {
     s.classList.toggle('active', id === name);
     s.classList.toggle('behind', isPush(name) && id !== name && (id === 'list' || id === prev));
   }
+  for (const s of $$('.screen')) { s.style.transform = ''; s.classList.remove('drag'); }
   tgTry((t) => tgAtLeast('6.1') && (isPush(name) ? t.BackButton.show() : t.BackButton.hide()));
   paintChrome();
   schedulePoll(name === 'list' && S.listLoaded ? 300 : null);
@@ -171,6 +196,117 @@ function handleErr(e) {
   else if (code === 'bad-key') unpair('This device is no longer paired. Enter the code shown on your phone.');
   else if (code === 'forbidden') showMsg('forbidden');
   else toast(e.message || 'Something went wrong');
+}
+
+// ---------------------------------------------------------------- viewport, keyboard and touch
+// iOS (Telegram and Safari) does not shrink the page when the keyboard opens: it slides the
+// visible area over a page that keeps its full height, so the bottom of every list ends up under
+// the keyboard and drags move the whole page instead of the list. The app is therefore sized to
+// the visible area itself, and drags that no list can take are swallowed.
+const vv = window.visualViewport;
+let fitQueued = false, fullH = 0;
+function fitViewport() {
+  fitQueued = false;
+  const tgH = tg && tg.viewportHeight > 0 ? tg.viewportHeight : Infinity;
+  const h = Math.round(Math.min(vv ? vv.height : window.innerHeight, window.innerHeight, tgH));
+  // Height with no keyboard: remembered while nothing is being typed (Android shrinks the page itself).
+  if (!isTyping() || !fullH) fullH = h;
+  const full = fullH;
+  const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+  const app = $('app');
+  const prevH = app.offsetHeight;
+  html.style.setProperty('--app-h', h + 'px');
+  html.style.setProperty('--app-top', top + 'px');
+  html.classList.toggle('kb', isTyping() && full - h > 120);
+  if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+  if (h !== prevH) {
+    if (S.screen === 'chat' && S.atBottom) { const sc = $('thread'); sc.scrollTop = sc.scrollHeight; }
+    const a = document.activeElement;
+    if (h < prevH && a && a.matches('input, textarea')) ensureVisible(a);
+  }
+}
+const queueFit = () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(fitViewport); } };
+const isTyping = () => { const a = document.activeElement; return !!a && a.matches('input:not([type=button]), textarea'); };
+/** Scrolls the nearest list so [el] is visible, without scrolling the fixed app frame. */
+function ensureVisible(el) {
+  const sc = scrollerOf(el.parentElement);
+  if (!sc) return;
+  const r = el.getBoundingClientRect(), b = sc.getBoundingClientRect();
+  if (r.bottom > b.bottom - 12) sc.scrollTop += r.bottom - b.bottom + 12;
+  else if (r.top < b.top + 12) sc.scrollTop -= b.top + 12 - r.top;
+}
+/** The closest element that scrolls vertically and has something to scroll, up to the app frame. */
+function scrollerOf(el) {
+  for (let e = el; e && e.id !== 'app' && e !== document.body; e = e.parentElement) {
+    if (e.scrollHeight > e.clientHeight + 1) {
+      const oy = getComputedStyle(e).overflowY;
+      if (oy === 'auto' || oy === 'scroll') return e;
+    }
+  }
+  return null;
+}
+function dismissKeyboard() {
+  const a = document.activeElement;
+  if (a && a.matches('input, textarea') && a.blur) a.blur();
+}
+
+// One finger: vertical drags scroll a list or are swallowed (and close the keyboard, as in native
+// apps); a drag from the left edge of a chat or New SMS swipes back to the list.
+let touch = null;
+function onTouchStart(e) {
+  if (e.touches.length !== 1) { touch = null; return; }
+  const t = e.touches[0];
+  touch = {
+    x: t.clientX, y: t.clientY, t: performance.now(), mode: null, dx: 0,
+    target: e.target, scroller: scrollerOf(e.target),
+    edge: isPush(S.screen) && $('backdrop').hidden && t.clientX < 28,
+  };
+}
+function onTouchMove(e) {
+  if (!touch) return;
+  if (e.touches.length !== 1) { if (touch.mode === 'swipe') endSwipe(false); touch = null; return; }
+  const t = e.touches[0], dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+  if (!touch.mode) {
+    if (touch.edge && dx > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) startSwipe();
+    else if (Math.abs(dy) > 8 || Math.abs(dx) > 8) touch.mode = 'scroll';
+    else return;
+  }
+  if (touch.mode === 'swipe') { e.preventDefault(); moveSwipe(dx); return; }
+  // Vertical drag: close the keyboard unless the drag started on the field being typed in.
+  const a = document.activeElement;
+  if (Math.abs(dy) > 8 && a && a.matches('input, textarea') && !a.contains(touch.target) && !touch.target.closest('.composer')) dismissKeyboard();
+  // Text fields keep their own drags (moving the caret, selecting text).
+  if ((!touch.scroller || !touch.scroller.isConnected) && !touch.target.closest('input, textarea')) e.preventDefault();
+}
+function onTouchEnd() {
+  if (touch && touch.mode === 'swipe') {
+    const dt = Math.max(1, performance.now() - touch.t), w = $('app').clientWidth;
+    endSwipe(touch.dx > w * 0.33 || (touch.dx > 40 && touch.dx / dt > 0.45));
+  }
+  touch = null;
+}
+const swipePair = () => [$('s-' + S.screen), $('s-list')];
+function startSwipe() {
+  touch.mode = 'swipe';
+  dismissKeyboard();
+  const [cur, under] = swipePair();
+  for (const s of $$('.screen')) if (s.classList.contains('behind') && s !== under) s.style.visibility = 'hidden';
+  under.classList.add('drag'); cur.classList.add('drag');
+  under.style.visibility = 'visible';
+}
+function moveSwipe(dx) {
+  const [cur, under] = swipePair(), w = $('app').clientWidth;
+  touch.dx = Math.max(0, dx);
+  const p = Math.min(1, touch.dx / w);
+  cur.style.transform = `translate3d(${touch.dx}px,0,0)`;
+  under.style.transform = `translate3d(${-22 * (1 - p)}%,0,0)`;
+}
+function endSwipe(done) {
+  const [cur, under] = swipePair();
+  cur.classList.remove('drag'); under.classList.remove('drag');
+  void cur.offsetWidth; // transitions back on, so clearing the drag position animates from it
+  for (const s of $$('.screen')) { s.style.transform = ''; s.style.visibility = ''; }
+  if (done) { haptic('light'); goBack(); }
 }
 
 // ---------------------------------------------------------------- pairing
@@ -321,7 +457,7 @@ function resetData() {
   stopOffline();
   clearTimeout(pollTimer);
   Object.assign(S, { status: null, convs: [], listLoaded: false, listSig: '', chatKey: null, thread: null, lastSeen: 0, query: '' });
-  S.pending.clear(); S.read.clear();
+  S.pending.clear(); S.read.clear(); S.threads.clear(); S.justSent.clear();
   $('q').value = '';
   $('list').replaceChildren();
 }
@@ -380,9 +516,8 @@ function renderList() {
       q ? 'Nothing matches “' + S.query.trim() + '”.' : S.offline ? 'Nothing was received before the phone went offline.' : 'SMS and missed calls from your phone will show up here.'));
     return;
   }
-  const top = list.scrollTop;
-  list.replaceChildren(...rows.map(buildRow));
-  list.scrollTop = top;
+  if (list.firstElementChild && list.firstElementChild._key == null) list.replaceChildren(); // skeleton / empty state
+  patch(list, rows.map((c) => ({ key: c.key, sig: JSON.stringify([c, isUnread(c), S.copiedKey === c.key]), build: () => buildRow(c) })));
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* fall through */ }
@@ -544,11 +679,14 @@ function paintChatHeader(info) {
   $('noreply').hidden = can;
 }
 function openChat(key, info) {
-  S.chatKey = key; S.thread = null; S.threadSig = ''; S.seenIds = new Set();
-  paintChatHeader(info || {});
+  S.chatKey = key; S.threadSig = ''; S.seenIds = new Set(); S.atBottom = true;
+  // A chat opened before shows at once (kept in memory only) and refreshes behind the scenes.
+  S.thread = S.threads.get(key) || null;
+  paintChatHeader((S.thread && S.thread.conversation) || info || {});
   $('thread-inner').replaceChildren(h('div', { class: 'thread-note' }, h('span', { class: 'spinner big' })));
   $('msg').value = ''; growComposer();
   show('chat');
+  if (S.thread) renderThread(true);
   refreshThread(true).then(() => schedulePoll(), handleErr);
 }
 async function refreshThread(first) {
@@ -557,9 +695,14 @@ async function refreshThread(first) {
   const d = await S.relay.call('thread', { key, limit: 200 });
   if (S.chatKey !== key) return;
   S.thread = { conversation: d.conversation || {}, items: Array.isArray(d.items) ? d.items : [] };
+  S.threads.set(key, S.thread);
   S.lastSeen = Date.now();
   const mine = S.pending.get(key);
-  if (mine) S.pending.set(key, mine.filter((p) => !(p.status === 'sent' && p.sentAt <= t0)));
+  if (mine) {
+    const done = mine.filter((p) => p.status === 'sent' && p.sentAt <= t0);
+    for (const p of done) S.justSent.add(p.body);
+    S.pending.set(key, mine.filter((p) => !done.includes(p)));
+  }
   const last = S.thread.items[S.thread.items.length - 1];
   S.read.set(key, Math.max(last ? last.time : 0, (S.convs.find((c) => c.key === key) || {}).time || 0));
   paintChatHeader(S.thread.conversation);
@@ -579,7 +722,6 @@ function buildItem(it, fresh) {
     meta.append(h('span', { class: 'st ' + st[0] }, icon(st[2], 12, st[3]), st[1]));
     if (it.status === 'failed') {
       const rid = 'r' + it.id;
-      S.retry.set(rid, it);
       meta.append(h('button', { type: 'button', class: 'link-btn', 'data-retry-id': rid, 'aria-label': 'Retry sending this SMS' }, 'Retry'));
     }
   }
@@ -594,21 +736,27 @@ function renderThread(forceBottom) {
   const sig = JSON.stringify(items) + midnight(Date.now());
   if (sig === S.threadSig) return;
   S.threadSig = sig;
-  const sc = $('thread');
+  const sc = $('thread'), inner = $('thread-inner');
   const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140;
   const firstPaint = S.seenIds.size === 0;
+  if (inner.firstElementChild && inner.firstElementChild._key == null) inner.replaceChildren(); // spinner
   S.retry.clear();
-  const nodes = [];
+  const rows = [];
   let day = null;
   for (const it of items) {
     const d = midnight(it.time);
-    if (d !== day) { day = d; nodes.push(h('div', { class: 'day' }, h('span', null, dayLabel(it.time)))); }
-    nodes.push(buildItem(it, !firstPaint && !S.seenIds.has(it.id)));
+    if (d !== day) { day = d; const label = dayLabel(it.time); rows.push({ key: 'day:' + d, sig: label, build: () => h('div', { class: 'day' }, h('span', null, label)) }); }
+    // A bubble animates in only when it is really new: not on first paint, and not when the phone's
+    // copy of an SMS just sent from here replaces the local one.
+    const anim = !firstPaint && !S.seenIds.has(it.id) && !(it.kind === 'out' && !it.local && S.justSent.has(it.body));
+    if (it.status === 'failed') S.retry.set('r' + it.id, it);
+    rows.push({ key: it.id, sig: JSON.stringify(it), build: () => buildItem(it, anim) });
     S.seenIds.add(it.id);
   }
-  if (!items.length) nodes.push(h('div', { class: 'thread-note' }, 'No messages yet'));
-  $('thread-inner').replaceChildren(...nodes);
+  if (!items.length) rows.push({ key: 'empty', sig: '', build: () => h('div', { class: 'thread-note' }, 'No messages yet') });
+  patch(inner, rows);
   if (forceBottom || near) sc.scrollTop = sc.scrollHeight;
+  S.atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60;
 }
 async function sendChat(body, again) {
   const key = S.chatKey;
@@ -691,12 +839,20 @@ function setTo(raw) {
   const m = /^\+90(\d+)$/.exec(raw);
   $('to').value = m ? natFormat(m[1]) : raw;
 }
+/** The message box shows once there is a recipient and the number field is not being typed in. */
+function updatePicking() {
+  const on = document.activeElement === $('to') || !$('to').value.trim();
+  $('s-new').classList.toggle('picking', on);
+}
 function openNew() {
   $('to').value = ''; $('body').value = ''; S.picked = null;
   $('new-error').hidden = true;
   $('sug').hidden = $('sug-title').hidden = true;
   paintNew();
   show('new');
+  $('s-new').querySelector('.new-body').scrollTop = 0;
+  $('to').focus({ preventScroll: true });
+  updatePicking();
   querySuggestions(true);
 }
 async function submitNew() {
@@ -785,7 +941,10 @@ function wire() {
   $('msg').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); submitChat(); }
   });
-  $('chat-send').addEventListener('click', () => { submitChat(); $('msg').focus(); });
+  // Tapping send must not take the focus (and the keyboard) away from the message box.
+  for (const id of ['chat-send', 'to-clear']) $(id).addEventListener('mousedown', (e) => e.preventDefault());
+  $('chat-send').addEventListener('click', () => { const typing = document.activeElement === $('msg'); submitChat(); if (typing) $('msg').focus({ preventScroll: true }); });
+  $('thread').addEventListener('scroll', () => { const sc = $('thread'); S.atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60; }, { passive: true });
   $('thread').addEventListener('click', (e) => {
     const b = e.target.closest('[data-retry-id]');
     const it = b && S.retry.get(b.dataset.retryId);
@@ -802,7 +961,13 @@ function wire() {
     paintNew();
     querySuggestions(false);
   });
-  $('to-clear').addEventListener('click', () => { $('to').value = ''; S.picked = null; paintNew(); querySuggestions(true); $('to').focus(); });
+  $('to-clear').addEventListener('click', () => { $('to').value = ''; S.picked = null; paintNew(); querySuggestions(true); $('to').focus({ preventScroll: true }); });
+  // While the number is being typed the message box steps aside, so the contact list gets the room.
+  $('to').addEventListener('focus', updatePicking);
+  $('to').addEventListener('blur', () => setTimeout(updatePicking, 120));
+  $('to').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('body').focus({ preventScroll: true }); } });
+  $('sug').addEventListener('mousedown', (e) => e.preventDefault());
+  $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('q').blur(); } });
   $('sug').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -812,12 +977,25 @@ function wire() {
     sugSeq++;
     haptic('select');
     paintNew();
-    $('body').focus();
+    $('body').focus({ preventScroll: true });
+    updatePicking();
   });
   $('body').addEventListener('input', paintNew);
   $('new-send').addEventListener('click', submitNew);
 
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') goBack(); });
+  document.addEventListener('touchstart', onTouchStart, { passive: true });
+  document.addEventListener('touchmove', onTouchMove, { passive: false });
+  document.addEventListener('touchend', onTouchEnd, { passive: true });
+  document.addEventListener('touchcancel', onTouchEnd, { passive: true });
+  if (vv) { vv.addEventListener('resize', queueFit); vv.addEventListener('scroll', queueFit); }
+  window.addEventListener('resize', queueFit);
+  document.addEventListener('focusin', queueFit);
+  document.addEventListener('focusout', () => setTimeout(queueFit, 50));
+  tgTry((t) => t.onEvent('viewportChanged', queueFit));
+  // Focusing a field can scroll even overflow:hidden boxes; the frame and screens never move.
+  for (const el of [$('app'), ...$$('.screen')]) el.addEventListener('scroll', () => { el.scrollTop = 0; el.scrollLeft = 0; });
+  fitViewport();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && !S.offline) schedulePoll(0);
   });
