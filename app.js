@@ -204,25 +204,34 @@ function handleErr(e) {
 // the keyboard and drags move the whole page instead of the list. The app is therefore sized to
 // the visible area itself, and drags that no list can take are swallowed.
 const vv = window.visualViewport;
-let fitQueued = false, fullH = 0;
+let fitQueued = false, fullH = 0, fitW = 0, lastH = 0;
 function fitViewport() {
   fitQueued = false;
-  const tgH = tg && tg.viewportHeight > 0 ? tg.viewportHeight : Infinity;
-  const h = Math.round(Math.min(vv ? vv.height : window.innerHeight, window.innerHeight, tgH));
-  // Height with no keyboard: remembered while nothing is being typed (Android shrinks the page itself).
-  if (!isTyping() || !fullH) fullH = h;
-  const full = fullH;
-  const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+  if (window.innerWidth !== fitW) { fitW = window.innerWidth; fullH = 0; } // rotated: measure again
+  const visible = Math.round(Math.min(vv ? vv.height : window.innerHeight, window.innerHeight));
+  // Tallest height seen while nothing is being typed = the screen without a keyboard.
+  if (!isTyping()) fullH = Math.max(fullH, visible);
+  const kbOpen = isTyping() && fullH - visible > 120;
   const app = $('app');
-  const prevH = app.offsetHeight;
-  html.style.setProperty('--app-h', h + 'px');
-  html.style.setProperty('--app-top', top + 'px');
-  html.classList.toggle('kb', isTyping() && full - h > 120);
+  const prevH = lastH;
+  if (kbOpen) {
+    // Only while the keyboard is up is the frame pinned to the visible area.
+    html.style.setProperty('--app-h', visible + 'px');
+    html.style.setProperty('--app-top', (vv ? Math.max(0, Math.round(vv.offsetTop)) : 0) + 'px');
+  } else {
+    // Otherwise it simply fills the page, so it grows back the instant the keyboard starts to
+    // close instead of waiting for iOS to report the new size (that wait showed a dark band).
+    html.style.removeProperty('--app-h');
+    html.style.removeProperty('--app-top');
+  }
+  html.classList.toggle('kb', kbOpen);
   if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
-  if (h !== prevH) {
+  const newH = app.offsetHeight;
+  lastH = newH;
+  if (newH !== prevH) {
     if (S.screen === 'chat' && S.atBottom) { const sc = $('thread'); sc.scrollTop = sc.scrollHeight; }
     const a = document.activeElement;
-    if (h < prevH && a && a.matches('input, textarea')) ensureVisible(a);
+    if (newH < prevH && a && a.matches('input, textarea')) ensureVisible(a);
   }
 }
 const queueFit = () => { if (!fitQueued) { fitQueued = true; requestAnimationFrame(fitViewport); } };
@@ -991,7 +1000,8 @@ function wire() {
   if (vv) { vv.addEventListener('resize', queueFit); vv.addEventListener('scroll', queueFit); }
   window.addEventListener('resize', queueFit);
   document.addEventListener('focusin', queueFit);
-  document.addEventListener('focusout', () => setTimeout(queueFit, 50));
+  // Keyboard closing: grow back right away, in the same frame the field loses focus.
+  document.addEventListener('focusout', () => setTimeout(fitViewport, 0));
   tgTry((t) => t.onEvent('viewportChanged', queueFit));
   // Focusing a field can scroll even overflow:hidden boxes; the frame and screens never move.
   for (const el of [$('app'), ...$$('.screen')]) el.addEventListener('scroll', () => { el.scrollTop = 0; el.scrollLeft = 0; });
