@@ -1,0 +1,19 @@
+{
+  "pairCode": "K7QF-9MZT-4HXB-W2DN-6RCA-P8VE",
+  "normalizedCode": "K7QF9MZT4HXBW2DN6RCAP8VE",
+  "hkdf": {"hash": "SHA-256", "salt": "sms-forwarder-miniapp-v1", "info": "aes-256-gcm", "length": 32},
+  "keyHex": "72d9126e29bf1150d74dfc0edb0182afbc31556086ab343369dee4df622e7d9d",
+  "request": {
+    "plaintext": "{\"v\":1,\"ts\":1796477587000,\"n\":\"AAECAwQFBgcICQoLDA0ODw\",\"initData\":\"query_id=AAHdF6IQAAAAAN0XohDhrOrc&user=%7B%22id%22%3A5550001%2C%22first_name%22%3A%22Test%22%7D&auth_date=1796477527&hash=0000000000000000000000000000000000000000000000000000000000000000\",\"op\":\"list\",\"args\":{}}",
+    "aad": "sms-fwd/v1/req",
+    "ivHex": "000102030405060708090a0b",
+    "envelope": "AAECAwQFBgcICQoL.rbNfiYS1EsrVoH6uO5tCZHMbsQe7r-Mq2hL1F7CrBI7ILwE_ze1nDG_xgpW1-3pLNZveuCCBkfBC0OcE-QSYSrLJXVnpS3j7Dn35ZtBpYTipgzL2DuGGUzXixOCfyc2wEul_wae27x96tqSQGG7wcWmLTQ8yyy7kKCIxpwsd395j9xQWfCJHE4ag-n-nYsTKimIg6mNTIrsg7VrsXXAOOrRnW30K4ajSbTPgBKCQ0EtXRwcoxNbRISONdpaf54SuK_84ijafGMEFUSuREIreUXmLLXZ0pvmvcx-EFCJ0Yxm3VVQ8L6YW-nsluJzfbX0oJDtZbDSIovFQm5U1nuiIsy28pQrlTkk1TfuZBtg_AV-7T_H3CW7kdAN_T3WGoP_WD4zqIBE"
+  },
+  "response": {
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "plaintext": "{\"ok\":true,\"data\":{\"sent\":true}}",
+    "aad": "sms-fwd/v1/res/AAECAwQFBgcICQoLDA0ODw",
+    "ivHex": "a0a1a2a3a4a5a6a7a8a9aaab",
+    "envelope": "oKGio6Slpqeoqaqr.-0EPWpWFLTD_CPE3JelsM24CQxAnJUU2JPhuAFX92S47juRFOoB7Q6N8Qkco0uDq"
+  }
+}

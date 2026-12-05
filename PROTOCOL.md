@@ -1,0 +1,108 @@
+# SMS Forwarder Mini App ↔ phone protocol (v1)
+
+The Mini App (static page on GitHub Pages) talks to the Android phone through a jprq
+HTTPS relay. jprq terminates TLS and forwards plain TCP, so **every request and reply is
+end-to-end encrypted** with a key only the phone and the user's Telegram know.
+
+## Pairing code and key
+
+- Pairing code: 24 characters from the alphabet `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`
+  (32 symbols, no I/O/0/1), 120 bits of randomness, generated on the phone with SecureRandom.
+- Shown as six groups of four: `K7QF-9MZT-4HXB-W2DN-6RCA-P8VE`.
+- Normalising user input: uppercase, drop every character not in the alphabet. Exactly 24 must remain.
+- Key: `HKDF-SHA256(ikm = UTF-8(normalised code), salt = UTF-8("sms-forwarder-miniapp-v1"), info = UTF-8("aes-256-gcm"), L = 32)`.
+- QR payload: `smsfwd:1:<normalised code>:<relay host>`.
+- Mini App storage: Telegram `SecureStorage` (Keychain/Keystore) if available, else
+  `DeviceStorage`, else `localStorage`. Keys: `pair_code`, `relay_host`.
+
+## Opening the Mini App
+
+The bot sets the chat's menu button (`setChatMenuButton`, type `web_app`, text `SMS`) and sends
+inline `web_app` buttons with the URL
+
+    https://donishmand23.github.io/sms-mini-app/?relay=<relay host>
+
+`relay host` is the jprq hostname, e.g. `sms-donish.ux.live` (no scheme). The Mini App prefers the
+`relay` query parameter and saves it; it falls back to the stored `relay_host`.
+
+## Transport
+
+- `POST https://<relay host>/v1`, header `Content-Type: text/plain` (a CORS "simple request",
+  so there is no preflight). Body: the request envelope.
+- Envelope: `base64url(iv) + "." + base64url(ciphertext || 16-byte GCM tag)`, base64url without padding,
+  iv = 12 random bytes, AES-256-GCM, tag 128 bits.
+- Request AAD: UTF-8 `"sms-fwd/v1/req"`.
+- Response AAD: UTF-8 `"sms-fwd/v1/res/" + n` where `n` is the request's nonce (binds reply to request).
+- The phone answers every request with `Access-Control-Allow-Origin: https://donishmand23.github.io`,
+  `Cache-Control: no-store`, `Connection: close`, and answers `OPTIONS` with 204 and
+  `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: Content-Type`.
+- Plain-text (unencrypted) error replies, used only when the phone can't decrypt:
+  - `401` body `bad-key`: the envelope did not decrypt (wrong or reset pairing). Mini App shows pairing.
+  - `400` body `bad-request`: malformed envelope, body over 64 KB.
+- `GET /v1/ping` → `200` body `ok` (unencrypted, reveals nothing; used for "phone online?").
+- Any other path → `404`.
+
+### Request plaintext (JSON)
+
+```json
+{"v":1,"ts":1796477587000,"n":"<16 random bytes, base64url>","initData":"<Telegram.WebApp.initData>","op":"list","args":{}}
+```
+
+Phone checks, in order (any failure → encrypted `{"ok":false,"error":"<code>"}` with HTTP 200 unless noted):
+1. Decrypts (else plain 401 `bad-key`).
+2. `v == 1`; `|now - ts| <= 120 s` (`stale`); `n` not seen in the last 10 minutes (`replay`).
+3. `initData` valid: HMAC-SHA256 check with the bot token (secret = HMAC_SHA256(key="WebAppData", msg=bot token);
+   hash = hex HMAC_SHA256(key=secret, msg=data-check-string), data-check-string = all fields except `hash`
+   (and the value as URL-decoded), sorted by key, `key=value` joined by `\n`); `auth_date` within 24 h;
+   `user.id` equals the configured chat ID (`forbidden`). If the Mini App was opened outside Telegram
+   (empty initData) → `forbidden`.
+
+### Response plaintext (JSON)
+
+`{"ok":true,"data":{...}}` or `{"ok":false,"error":"<code>","message":"<human text>"}`.
+
+## Operations
+
+All times are Unix milliseconds. Numbers: `number` is display formatting (`+90 537 409 78 26`),
+`raw` is what to send to.
+
+### `status` → 
+```json
+{"device":"Xiaomi 11 Lite 5G NE","battery":{"percent":84,"charging":true},"network":"wifi|cellular|none",
+ "forwarding":true,"botListening":true,"now":1796477587000}
+```
+
+### `list` (args `{}`) →
+```json
+{"conversations":[{"key":"+905374097826","name":"Ahmet Abi","number":"+90 537 409 78 26","initials":"AA",
+  "tone":3,"preview":"Akşam görüşürüz","previewKind":"text|sent|missed","time":1796477587000,
+  "unread":true,"code":"482913","canReply":true}]}
+```
+- `key` is the conversation id (E.164 number, or the exact sender name for business senders).
+- `tone` 0–7 picks the avatar tint. `code` is the latest verification code found in the latest message, or null.
+- `name` is null when the number is not in contacts. `canReply` is false for business senders.
+- At most 200 conversations, newest first.
+
+### `thread` (args `{"key":"...","limit":200}`) →
+```json
+{"conversation":{"key":"...","name":"Ahmet Abi","number":"+90 537 409 78 26","raw":"+905374097826","canReply":true},
+ "items":[{"id":"sms:123","kind":"in|out|missed","body":"...","time":1796477587000,
+   "status":"received|forwarded|sent|delivered|sending|failed","viaTelegram":false}]}
+```
+Items are oldest first. `missed` items have an empty body.
+
+### `send` (args `{"to":"<raw number or conversation key>","body":"..."}`) →
+`{"sent":true}` or `ok:false` with `error` `send-failed` and a `message`. The phone records the SMS as
+sent "via Telegram". Body at most 2000 characters; `to` must contain 3–20 digits (optional leading `+`).
+
+### `contacts` (args `{"q":"53"}`) →
+```json
+{"results":[{"name":"Annem","number":"+90 533 218 64 09","raw":"+905332186409","recent":1796477587000}]}
+```
+Up to 20 matches from phone contacts and recent conversations, matched on name or digits.
+
+## Polling
+
+The Mini App polls `list` every 5 s while the list is visible and `thread` every 3 s while a chat is open,
+only while the page is visible. `GET /v1/ping` failing (or fetch errors) → "phone offline" state with
+the last data it received (kept in memory only, so messages are never written to disk by the Mini App).

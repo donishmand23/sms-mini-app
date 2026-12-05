@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; connect-src https://*.ux.live https:; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+<title>SMS Forwarder</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<script src="https://telegram.org/js/telegram-web-app.js?65"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="app">
+
+  <!-- Boot -->
+  <section class="screen root active" id="s-boot" aria-label="Loading">
+    <div class="center"><span class="spinner big" aria-hidden="true"></span></div>
+  </section>
+
+  <!-- Message (no relay / forbidden) -->
+  <section class="screen root" id="s-msg" aria-labelledby="msg-title">
+    <div class="center pad">
+      <div class="msg-icon" id="msg-icon" aria-hidden="true"></div>
+      <h1 id="msg-title"></h1>
+      <p id="msg-text"></p>
+      <button type="button" class="btn ghost" id="msg-scan" hidden><span data-icon="scan" data-size="18"></span>Scan QR from the phone app</button>
+      <button type="button" class="btn ghost" id="msg-forget" hidden>Forget pairing on this device</button>
+    </div>
+  </section>
+
+  <!-- Pairing -->
+  <section class="screen root" id="s-pair" aria-labelledby="pair-title">
+    <div class="scroll pair">
+      <svg class="pair-art" width="230" height="112" viewBox="0 0 230 112" fill="none" aria-hidden="true">
+        <circle cx="115" cy="56" r="54" class="art-halo"></circle><circle cx="115" cy="56" r="40" class="art-halo2"></circle>
+        <path d="M48 56h34M148 56h34" class="art-dots" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="1 8"></path>
+        <rect x="10" y="26" width="36" height="60" rx="9" class="art-dev" stroke-width="2"></rect><rect x="17" y="36" width="22" height="5" rx="2.5" class="art-halo2"></rect><rect x="17" y="46" width="15" height="5" rx="2.5" class="art-halo"></rect><circle cx="28" cy="76" r="3" class="art-ok"></circle>
+        <rect x="184" y="26" width="36" height="60" rx="9" class="art-dev" stroke-width="2"></rect><path d="M210 44l-17 7 6 2.5 2 6.5 3.5-4 4.5 3z" class="art-acc"></path><rect x="191" y="70" width="22" height="5" rx="2.5" class="art-halo"></rect>
+        <rect x="93" y="48" width="44" height="36" rx="10" class="art-acc"></rect><path d="M103 48v-7a12 12 0 0 1 24 0v7" class="art-shackle" stroke-width="6" stroke-linecap="round"></path><circle cx="115" cy="63" r="4.5" fill="#fff"></circle><rect x="113" y="64" width="4" height="10" rx="2" fill="#fff"></rect>
+      </svg>
+      <h1 id="pair-title">Connect to your phone</h1>
+      <p class="lead">Your SMS are end-to-end encrypted between this Mini App and your phone. The relay in between only passes sealed data and can’t read them.</p>
+      <div class="card pair-card" id="pair-card">
+        <div class="pair-head">
+          <span id="pc-label">Pairing code</span>
+          <button type="button" class="chip-btn" id="pair-paste" aria-label="Paste pairing code"><span class="chip"><span data-icon="paste" data-size="14"></span>Paste</span></button>
+        </div>
+        <div class="code-grid" id="code-grid" role="group" aria-labelledby="pc-label"></div>
+        <div class="pair-error" id="pair-error" role="alert" hidden></div>
+        <div class="hint">On the phone: SMS Forwarder → Settings → Telegram Mini App.</div>
+      </div>
+      <button type="button" class="btn primary wide" id="pair-connect" disabled>Connect</button>
+      <button type="button" class="btn ghost wide" id="pair-scan"><span data-icon="scan" data-size="18"></span>Scan QR from the phone app</button>
+    </div>
+  </section>
+
+  <!-- Conversations -->
+  <section class="screen root" id="s-list" aria-label="Conversations">
+    <div class="list-top" id="list-top">
+      <div class="status-pill">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="status-text">Connecting…</span>
+        <span class="grow"></span>
+        <span class="e2e"><span data-icon="lock" data-size="13" data-sw="2.2"></span><span class="e2e-long">End-to-end encrypted</span><span class="e2e-short">Encrypted</span></span>
+        <button type="button" class="icon-btn more" id="btn-more" aria-label="Settings"><span data-icon="more" data-size="18"></span></button>
+      </div>
+      <div class="search">
+        <label for="q" class="sr">Search chats</label>
+        <span class="search-ico" data-icon="search" data-size="18"></span>
+        <input id="q" type="search" placeholder="Search name, number or text" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      </div>
+    </div>
+    <div class="off-wrap" id="off-wrap" hidden>
+      <div class="card off-card" role="status">
+        <div class="off-head">
+          <div class="off-ico" data-icon="wifiOff" data-size="22"></div>
+          <div class="grow">
+            <h2>Your phone is offline</h2>
+            <div class="off-seen" id="off-seen"></div>
+          </div>
+          <button type="button" class="icon-btn" id="btn-more-off" aria-label="Settings"><span data-icon="more" data-size="18"></span></button>
+        </div>
+        <p id="off-text"></p>
+        <div class="off-actions">
+          <button type="button" class="btn primary small" id="off-retry"><span data-icon="refresh" data-size="16" data-sw="2.2"></span>Try again</button>
+          <span class="off-count" id="off-count"></span>
+        </div>
+      </div>
+      <div class="sect" id="off-label">Last received · read only</div>
+    </div>
+    <div class="list-card" id="list-card">
+      <div class="list-scroll" id="list" role="list" aria-live="off"></div>
+    </div>
+    <button type="button" class="fab" id="fab"><span data-icon="pencil" data-size="19" data-sw="2.2"></span>New SMS</button>
+  </section>
+
+  <!-- Chat -->
+  <section class="screen push" id="s-chat" aria-label="Conversation">
+    <header class="bar">
+      <button type="button" class="icon-btn back" data-back aria-label="Back to chats"><span data-icon="back" data-size="24"></span></button>
+      <div class="av sm" id="chat-av" aria-hidden="true"></div>
+      <div class="bar-title">
+        <h1 id="chat-name"></h1>
+        <div class="bar-sub" id="chat-number"></div>
+      </div>
+      <span class="enc-pill"><span data-icon="lock" data-size="12" data-sw="2.2"></span>Encrypted</span>
+    </header>
+    <div class="off-bar" role="status"><span data-icon="wifiOff" data-size="15"></span><span class="off-bar-text grow"></span><button type="button" class="link-btn" data-retry>Retry</button></div>
+    <div class="thread" id="thread" tabindex="-1"><div class="thread-inner" id="thread-inner" role="log" aria-live="polite"></div></div>
+    <footer class="composer" id="composer">
+      <div class="from"><span data-icon="phone" data-size="12" data-sw="2.2"></span><span class="from-text">Sent from your phone</span></div>
+      <div class="composer-row">
+        <label for="msg" class="sr">SMS message</label>
+        <textarea id="msg" rows="1" placeholder="Write an SMS…" maxlength="2000" enterkeyhint="send"></textarea>
+        <button type="button" class="send-btn" id="chat-send" aria-label="Send SMS" disabled><span data-icon="up" data-size="20" data-sw="2.4"></span></button>
+      </div>
+    </footer>
+    <footer class="composer noreply" id="noreply" hidden>You can’t reply to this sender</footer>
+  </section>
+
+  <!-- New SMS -->
+  <section class="screen push" id="s-new" aria-labelledby="new-title">
+    <header class="bar">
+      <button type="button" class="icon-btn back" data-back aria-label="Back to chats"><span data-icon="back" data-size="24"></span></button>
+      <h1 class="bar-h" id="new-title">New SMS</h1>
+      <span class="enc-pill"><span data-icon="lock" data-size="12" data-sw="2.2"></span>Encrypted</span>
+    </header>
+    <div class="off-bar" role="status"><span data-icon="wifiOff" data-size="15"></span><span class="off-bar-text grow"></span><button type="button" class="link-btn" data-retry>Retry</button></div>
+    <div class="scroll new-body">
+      <div class="card to-card">
+        <label for="to" class="label">To</label>
+        <div class="to-field" id="to-field">
+          <span class="cc" id="cc" aria-label="Country code, Türkiye +90"><span class="flag" aria-hidden="true"><i></i><b></b></span>+90</span>
+          <input id="to" type="tel" inputmode="tel" placeholder="5xx xxx xx xx" autocomplete="off" maxlength="24">
+          <button type="button" class="icon-btn clear" id="to-clear" aria-label="Clear number" hidden><span data-icon="clear" data-size="18" data-sw="2.2"></span></button>
+        </div>
+        <div class="hint" id="to-hint">One recipient per SMS. Type a number or pick a recent one.</div>
+      </div>
+      <div class="sect" id="sug-title" hidden></div>
+      <div class="sug" id="sug" hidden></div>
+    </div>
+    <footer class="composer tall">
+      <label for="body" class="sr">Message</label>
+      <textarea id="body" placeholder="Write an SMS…" maxlength="2000"></textarea>
+      <div class="new-error" id="new-error" role="alert" hidden></div>
+      <div class="new-foot">
+        <div class="meta grow">
+          <div id="counter">0 / 160 · 1 SMS</div>
+          <div class="from-text">Sent from your phone</div>
+        </div>
+        <button type="button" class="btn primary pill" id="new-send" disabled>Send SMS<span data-icon="up" data-size="20" data-sw="2.4"></span></button>
+      </div>
+    </footer>
+  </section>
+</div>
+
+<!-- Settings sheet -->
+<div class="backdrop" id="backdrop" hidden>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">
+    <div class="grabber" aria-hidden="true"></div>
+    <h2 id="sheet-title">SMS Forwarder</h2>
+    <dl class="kv">
+      <div><dt>Phone</dt><dd id="set-device">—</dd></div>
+      <div><dt>Relay</dt><dd id="set-relay" class="mono">—</dd></div>
+      <div><dt>Encryption</dt><dd>AES-256-GCM, key only on your devices</dd></div>
+    </dl>
+    <button type="button" class="btn danger wide" id="set-forget">Forget pairing on this device</button>
+    <button type="button" class="btn ghost wide" id="set-close">Close</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<noscript><p style="padding:24px;font-family:system-ui">SMS Forwarder needs JavaScript and must be opened from your Telegram bot.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,845 @@
+// SMS Forwarder Mini App — UI. All SMS data lives in memory only; nothing is written to disk
+// except the pairing code and relay host (Telegram SecureStorage where available).
+import { CODE_LENGTH, normaliseCode } from './crypto.js';
+import { ApiError, ERROR_TEXT, Relay, cleanHost, haptic, store, tg, tgAtLeast, tgTry } from './api.js';
+
+const $ = (id) => document.getElementById(id);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const html = document.documentElement;
+
+// ---------------------------------------------------------------- icons (trusted constants)
+const ICONS = {
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  paste: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/>',
+  scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+  pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+  clear: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
+  wifiOff: '<path d="M2 9a15 15 0 0 1 4.5-3M10 4.2A15 15 0 0 1 22 9M5 12.5a10 10 0 0 1 4-2.2M14.5 10.2a10 10 0 0 1 4.5 2.3M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/><path d="M3 3l18 18"/>',
+  more: '<circle cx="5" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.9" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.9" fill="currentColor" stroke="none"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/>',
+  plane: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+  call: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/><path d="M23 1l-6 6M17 1l6 6"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M12 9v4M12 16.5v.01"/>',
+};
+const svg = (name, size = 18, sw = 2) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const icon = (name, size, sw) => { const s = document.createElement('span'); s.dataset.icon = name; s.innerHTML = svg(name, size, sw); return s; };
+
+/** Tiny DOM builder. Untrusted text always goes through text nodes, never innerHTML. */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids) if (kid != null && kid !== false) e.append(kid);
+  return e;
+}
+
+// ---------------------------------------------------------------- state
+const S = {
+  host: null, relay: null, screen: 'boot',
+  status: null, convs: [], lastSeen: 0, listLoaded: false, listSig: '', query: '',
+  read: new Map(), copiedKey: null,
+  chatKey: null, thread: null, threadSig: '', seenIds: new Set(), pending: new Map(), retry: new Map(),
+  offline: false, countdown: 0, probing: false,
+  picked: null, sending: false,
+};
+let seq = 0;
+
+// ---------------------------------------------------------------- formatting
+const pad = (n) => String(n).padStart(2, '0');
+const hm = (ts) => { const d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WDL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const midnight = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const dayDiff = (ts) => Math.round((midnight(Date.now()) - midnight(ts)) / 864e5);
+function dateText(ts) {
+  const d = new Date(ts);
+  return d.getDate() + ' ' + MO[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : '');
+}
+function listTime(ts) {
+  const dd = dayDiff(ts);
+  return dd <= 0 ? hm(ts) : dd === 1 ? 'Yesterday' : dd < 7 ? WD[new Date(ts).getDay()] : dateText(ts);
+}
+function dayLabel(ts) {
+  const dd = dayDiff(ts);
+  return dd <= 0 ? 'Today' : dd === 1 ? 'Yesterday' : dd < 7 ? WDL[new Date(ts).getDay()] : dateText(ts);
+}
+function ago(ts) {
+  const m = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.floor(m / 60) + ' h ago' : Math.floor(m / 1440) + ' d ago';
+}
+const fmtCode = (c) => (c.length === 6 ? c.slice(0, 3) + ' ' + c.slice(3) : c.length === 8 ? c.slice(0, 4) + ' ' + c.slice(4) : c);
+const fold = (s) => String(s || '').toLowerCase().replace(/ı/g, 'i').normalize('NFD').replace(/[̀-ͯ]/g, '');
+const initialsOf = (name) => {
+  const w = String(name || '').trim().split(/\s+/).filter((x) => /\p{L}/u.test(x));
+  return w.length ? (w[1] ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase() : '#';
+};
+const toneOf = (s) => { let x = 0; for (const ch of String(s)) x = (x * 31 + ch.codePointAt(0)) >>> 0; return x % 8; };
+const brand = () => (S.status && S.status.device ? String(S.status.device).split(' ')[0] : 'phone');
+
+// GSM 03.38: basic set counts 1 septet, extension set 2; anything else switches the SMS to UCS-2.
+const GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà';
+const GSM_EXT = '^{}\\[~]|€\f';
+function smsInfo(text) {
+  let n = 0, gsm = true;
+  for (const ch of text) {
+    if (GSM.includes(ch)) n += 1; else if (GSM_EXT.includes(ch)) n += 2; else { gsm = false; break; }
+  }
+  if (!gsm) n = text.length;
+  const one = gsm ? 160 : 70, multi = gsm ? 153 : 67;
+  const parts = n <= one ? 1 : Math.ceil(n / multi);
+  return { n, cap: parts === 1 ? one : parts * multi, parts };
+}
+
+// ---------------------------------------------------------------- chrome: theme, toast, navigation
+function applyTheme() {
+  const dark = !!tg && tg.colorScheme === 'dark';
+  html.dataset.theme = dark ? 'dark' : 'light';
+  paintChrome();
+}
+function paintChrome() {
+  const dark = html.dataset.theme === 'dark';
+  const bg = dark ? '#0B0D12' : '#F6F7FB', surface = dark ? '#141821' : '#FFFFFF';
+  const push = S.screen === 'chat' || S.screen === 'new';
+  if (!tgAtLeast('6.9')) return;
+  tgTry((t) => t.setHeaderColor(push ? surface : bg));
+  tgTry((t) => t.setBackgroundColor(bg));
+  tgTry((t) => tgAtLeast('7.10') && t.setBottomBarColor(push || S.screen === 'list' ? surface : bg));
+}
+
+let toastTimer;
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+const isPush = (n) => n === 'chat' || n === 'new';
+function show(name) {
+  const prev = S.screen;
+  if (prev === name) return;
+  S.screen = name;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  for (const s of $$('.screen')) {
+    const id = s.id.slice(2);
+    s.classList.toggle('active', id === name);
+    s.classList.toggle('behind', isPush(name) && id !== name && (id === 'list' || id === prev));
+  }
+  tgTry((t) => tgAtLeast('6.1') && (isPush(name) ? t.BackButton.show() : t.BackButton.hide()));
+  paintChrome();
+  schedulePoll(name === 'list' && S.listLoaded ? 300 : null);
+}
+function goBack() {
+  if (!$('backdrop').hidden) return closeSheet();
+  if (!isPush(S.screen)) return;
+  S.chatKey = null;
+  show('list');
+  renderList();
+}
+
+function showMsg(kind) {
+  const forbidden = kind === 'forbidden';
+  $('msg-icon').className = 'msg-icon' + (forbidden ? ' warn' : '');
+  $('msg-icon').innerHTML = svg(forbidden ? 'shield' : 'plane', 38, 1.8);
+  $('msg-title').textContent = forbidden ? 'Not your phone' : 'Open from your bot';
+  $('msg-text').textContent = forbidden
+    ? ERROR_TEXT.forbidden + '. Open the Mini App from the bot chat in the owner’s Telegram.'
+    : 'Open this from your bot’s menu button. That link tells the Mini App where to find your phone.';
+  $('msg-scan').hidden = forbidden;
+  $('msg-forget').hidden = !forbidden;
+  stopOffline();
+  show('msg');
+}
+
+function handleErr(e) {
+  const code = e instanceof ApiError ? e.code : 'error';
+  if (code === 'offline' || code === 'bad-response') goOffline();
+  else if (code === 'bad-key') unpair('This device is no longer paired. Enter the code shown on your phone.');
+  else if (code === 'forbidden') showMsg('forbidden');
+  else toast(e.message || 'Something went wrong');
+}
+
+// ---------------------------------------------------------------- pairing
+const boxes = [];
+/** Pasted text may be the bare code, the grouped code, or the whole QR payload. */
+function pastedCode(text) {
+  const m = /smsfwd:1:([^:\s]+)/i.exec(String(text || ''));
+  return normaliseCode(m ? m[1] : text);
+}
+function buildPairing() {
+  const grid = $('code-grid');
+  for (let i = 0; i < 6; i++) {
+    const inp = h('input', {
+      type: 'text', inputmode: 'text', autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off',
+      spellcheck: 'false', placeholder: '····', 'aria-label': `Code group ${i + 1} of 6`, enterkeyhint: i === 5 ? 'go' : 'next',
+    });
+    inp.addEventListener('input', () => {
+      const v = normaliseCode(inp.value);
+      if (v.length > 4) fillFrom(i, v);
+      else {
+        inp.value = v;
+        if (v.length === 4 && i < 5) { boxes[i + 1].focus(); boxes[i + 1].select(); }
+      }
+      pairChanged();
+    });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Backspace' && !inp.value && i > 0) {
+        ev.preventDefault();
+        boxes[i - 1].value = boxes[i - 1].value.slice(0, -1);
+        boxes[i - 1].focus();
+        pairChanged();
+      } else if (ev.key === 'Enter') connect();
+    });
+    inp.addEventListener('paste', (ev) => {
+      const text = pastedCode((ev.clipboardData || window.clipboardData).getData('text'));
+      ev.preventDefault();
+      if (!text) return;
+      fillFrom(text.length >= CODE_LENGTH ? 0 : i, text);
+      pairChanged();
+    });
+    boxes.push(inp);
+    grid.append(inp);
+  }
+  $('pair-paste').addEventListener('click', async () => {
+    let text = '';
+    try { text = pastedCode(await navigator.clipboard.readText()); } catch (_) { /* not allowed here */ }
+    if (text) { fillFrom(0, text); pairChanged(); haptic('select'); }
+    else { boxes[0].focus(); toast('Tap and hold the first box, then choose Paste'); }
+  });
+  $('pair-connect').addEventListener('click', connect);
+  $('pair-scan').addEventListener('click', scanQr);
+  $('msg-scan').addEventListener('click', scanQr);
+  $('msg-forget').addEventListener('click', forget);
+}
+function fillFrom(i, text) {
+  let s = text.slice(0, (6 - i) * 4), last = i;
+  for (let j = i; j < 6 && s; j++) { boxes[j].value = s.slice(0, 4); s = s.slice(4); last = j; }
+  const next = boxes[last].value.length === 4 && last < 5 ? last + 1 : last;
+  if (S.screen === 'pair') boxes[next].focus();
+}
+const codeValue = () => boxes.map((b) => b.value).join('');
+function pairChanged() {
+  for (const b of boxes) b.classList.toggle('filled', !!b.value);
+  $('pair-connect').disabled = codeValue().length !== CODE_LENGTH;
+  pairError(null);
+}
+function pairError(text) {
+  const card = $('pair-card'), el = $('pair-error');
+  el.hidden = !text;
+  el.replaceChildren();
+  card.classList.toggle('error', !!text);
+  if (text) {
+    el.append(icon('alert', 15, 2.2), text);
+    card.classList.remove('shake');
+    void card.offsetWidth;
+    card.classList.add('shake');
+  }
+}
+async function connect() {
+  const code = codeValue();
+  const btn = $('pair-connect');
+  if (code.length !== CODE_LENGTH || btn.dataset.busy) return;
+  if (!S.relay) return showMsg('norelay');
+  btn.dataset.busy = '1';
+  btn.replaceChildren(h('span', { class: 'spinner' }), 'Connecting…');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  try {
+    await S.relay.setCode(code);
+    S.status = await S.relay.call('status');
+    S.lastSeen = Date.now();
+    hostProven();
+    if (!(await store.set('pair_code', code))) toast('Could not save the pairing on this device');
+    haptic('success');
+    for (const b of boxes) b.value = '';
+    pairChanged();
+    enterApp(true);
+  } catch (e) {
+    S.relay.key = null;
+    haptic('error');
+    const c = e.code;
+    pairError(
+      c === 'bad-key' ? 'That code doesn’t match your phone'
+        : c === 'offline' || c === 'bad-response' ? 'Can’t reach your phone. Check that it’s online and SMS Forwarder is running.'
+        : c === 'forbidden' ? ERROR_TEXT.forbidden
+        : e.message || 'Could not connect'
+    );
+  }
+  delete btn.dataset.busy;
+  btn.textContent = 'Connect';
+}
+function scanQr() {
+  if (!tgAtLeast('6.4')) return toast('QR scanning isn’t available here. Type the code instead.');
+  tgTry((t) => t.showScanQrPopup({ text: 'Scan the QR in SMS Forwarder → Settings → Telegram Mini App' }, (data) => {
+    const p = String(data || '').trim().split(':');
+    const code = normaliseCode(p[2]);
+    if (p[0] !== 'smsfwd' || p[1] !== '1' || code.length !== CODE_LENGTH) return false; // keep scanning
+    const host = cleanHost(p.slice(3).join(':'));
+    setTimeout(async () => {
+      if (!S.host && host) setHost(host, true);
+      if (!S.relay) return showMsg('norelay');
+      show('pair');
+      fillFrom(0, code);
+      pairChanged();
+      connect();
+    }, 0);
+    return true;
+  }));
+}
+function unpair(note, wipe) {
+  if (S.relay) S.relay.key = null;
+  // A 401 only sends the user back to pairing. The stored code is replaced by the next successful
+  // pairing, so a wrong or hostile relay link cannot make this device lose a working pairing.
+  if (wipe) store.remove('pair_code');
+  resetData();
+  show('pair');
+  pairError(note || null);
+}
+async function forget() {
+  closeSheet();
+  const ok = await new Promise((res) => {
+    const q = 'Forget the pairing on this device? You will need the code from your phone to connect again.';
+    if (tgAtLeast('6.2')) tgTry((t) => t.showConfirm(q, res)); else res(window.confirm(q));
+  });
+  if (!ok) return;
+  unpair(null, true);
+}
+function resetData() {
+  stopOffline();
+  clearTimeout(pollTimer);
+  Object.assign(S, { status: null, convs: [], listLoaded: false, listSig: '', chatKey: null, thread: null, lastSeen: 0, query: '' });
+  S.pending.clear(); S.read.clear();
+  $('q').value = '';
+  $('list').replaceChildren();
+}
+
+// ---------------------------------------------------------------- list
+function paintStatus() {
+  const pill = $$('.status-pill')[0];
+  pill.classList.toggle('pending', !S.status);
+  $('status-text').textContent = S.status ? brand() + ' · online' : 'Connecting…';
+  for (const el of $$('.from-text')) el.textContent = 'Sent from your ' + brand();
+}
+function skeleton() {
+  $('list').replaceChildren(...Array.from({ length: 7 }, () => h('div', { class: 'skel' }, h('i'), h('div', null, h('b'), h('b')))));
+}
+function isUnread(c) { return !!c.unread && !((S.read.get(c.key) || 0) >= c.time); }
+function buildRow(c) {
+  const missed = c.previewKind === 'missed';
+  const unread = isUnread(c);
+  const av = h('div', { class: 'av', 'data-tone': missed ? 'call' : String(c.tone ?? toneOf(c.key)), 'aria-hidden': 'true' });
+  if (missed) av.append(icon('call', 19)); else av.textContent = c.initials || initialsOf(c.name);
+  const preview = missed ? (c.preview || 'Missed call') : (c.previewKind === 'sent' ? 'You: ' : '') + (c.preview || '');
+  const main = h('button', { type: 'button', class: 'row-main' },
+    h('span', { class: 'row-line' },
+      h('span', { class: 'row-name' }, c.name || c.number || c.key),
+      h('span', { class: 'row-time' }, listTime(c.time)),
+      unread && h('span', { class: 'row-dot', role: 'img', 'aria-label': 'Unread' })),
+    h('span', { class: 'row-prev' }, preview));
+  const body = h('div', { class: 'row-body' }, main);
+  if (c.code) {
+    const btn = h('button', { type: 'button', class: 'code', 'data-code': c.code });
+    paintCode(btn, S.copiedKey === c.key);
+    body.append(btn);
+  }
+  return h('div', { class: 'row' + (unread ? ' unread' : '') + (missed ? ' missed' : ''), role: 'listitem', 'data-key': c.key }, av, body);
+}
+function paintCode(btn, copied) {
+  const code = btn.dataset.code;
+  btn.classList.toggle('copied', copied);
+  btn.setAttribute('aria-label', copied ? 'Code copied' : 'Copy code ' + code);
+  btn.replaceChildren(h('span', { class: 'chip' },
+    h('span', { class: 'digits' }, fmtCode(code)), h('span', { class: 'sep' }),
+    icon(copied ? 'check' : 'copy', 14, copied ? 2.6 : 2), h('span', null, copied ? 'Copied' : 'Copy')));
+}
+function renderList() {
+  const q = fold(S.query.trim()), qd = q.replace(/\D/g, '');
+  const rows = !q ? S.convs : S.convs.filter((c) =>
+    fold(c.name).includes(q) || fold(c.preview).includes(q) || fold(c.number).includes(q) ||
+    (qd.length > 1 && (String(c.number || '') + c.key).replace(/\D/g, '').includes(qd)));
+  const sig = JSON.stringify([rows, [...S.read], S.copiedKey, midnight(Date.now()), S.listLoaded]);
+  if (sig === S.listSig) return;
+  S.listSig = sig;
+  const list = $('list');
+  if (!S.listLoaded) return;
+  if (!rows.length) {
+    list.replaceChildren(h('div', { class: 'empty' }, h('b', null, q ? 'No matches' : 'No messages yet'),
+      q ? 'Nothing matches “' + S.query.trim() + '”.' : S.offline ? 'Nothing was received before the phone went offline.' : 'SMS and missed calls from your phone will show up here.'));
+    return;
+  }
+  const top = list.scrollTop;
+  list.replaceChildren(...rows.map(buildRow));
+  list.scrollTop = top;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (_) { /* fall through */ }
+  const ta = h('textarea', { readonly: true, 'aria-hidden': 'true' });
+  ta.value = text;
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;width:1px;height:1px';
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) { /* ignore */ }
+  ta.remove();
+  return ok;
+}
+let copiedTimer;
+async function onListClick(ev) {
+  if (S.offline) return;
+  const row = ev.target.closest('.row');
+  if (!row) return;
+  const key = row.dataset.key;
+  const codeBtn = ev.target.closest('.code');
+  if (codeBtn) {
+    if (!(await copyText(codeBtn.dataset.code))) return toast('Could not copy. Press and hold the message instead.');
+    haptic('success');
+    for (const b of $$('.code.copied', $('list'))) paintCode(b, false);
+    S.copiedKey = key;
+    paintCode(codeBtn, true);
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => { S.copiedKey = null; if (codeBtn.isConnected) paintCode(codeBtn, false); }, 1600);
+    return;
+  }
+  const c = S.convs.find((x) => x.key === key);
+  if (c) { haptic('select'); openChat(key, c); }
+}
+async function loadStatus() {
+  S.status = await S.relay.call('status');
+  S.statusAt = Date.now();
+  hostProven();
+  paintStatus();
+}
+async function refreshList() {
+  const d = await S.relay.call('list');
+  S.convs = Array.isArray(d.conversations) ? d.conversations : [];
+  S.lastSeen = Date.now();
+  S.listLoaded = true;
+  renderList();
+}
+async function enterApp(haveStatus) {
+  paintStatus();
+  if (!S.listLoaded) skeleton();
+  show('list');
+  try {
+    if (!haveStatus) await loadStatus();
+    S.statusAt = Date.now();
+    await refreshList();
+    schedulePoll(5000);
+  } catch (e) { handleErr(e); }
+}
+
+// ---------------------------------------------------------------- polling (only while visible)
+let pollTimer, polling = false;
+function schedulePoll(ms) {
+  clearTimeout(pollTimer);
+  if (ms == null) ms = S.screen === 'chat' ? 3000 : S.screen === 'list' ? 5000 : -1;
+  if (ms >= 0) pollTimer = setTimeout(poll, ms);
+}
+async function poll() {
+  if (polling || S.offline || document.visibilityState !== 'visible' || !S.relay || !S.relay.key) return;
+  const scr = S.screen;
+  if (scr !== 'list' && scr !== 'chat') return;
+  polling = true;
+  try {
+    if (scr === 'list') {
+      await refreshList();
+      if (Date.now() - (S.statusAt || 0) > 60000) await loadStatus();
+    } else await refreshThread(false);
+  } catch (e) { handleErr(e); }
+  polling = false;
+  if (!S.offline) schedulePoll();
+}
+
+// ---------------------------------------------------------------- offline
+let offTimer;
+function goOffline() {
+  if (S.offline || !S.relay || !S.relay.key) return;
+  S.offline = true;
+  S.countdown = 20;
+  document.body.classList.add('offline');
+  clearInterval(offTimer);
+  offTimer = setInterval(() => {
+    if (document.visibilityState !== 'visible' || S.probing) return;
+    if (--S.countdown <= 0) probe(); else paintOffline();
+  }, 1000);
+  if (!S.listLoaded) { S.listLoaded = true; }
+  S.listSig = '';
+  paintOffline();
+  renderList();
+}
+function stopOffline() {
+  S.offline = false; S.probing = false;
+  clearInterval(offTimer);
+  document.body.classList.remove('offline');
+  $('off-wrap').hidden = true;
+}
+function paintOffline() {
+  $('off-wrap').hidden = !S.offline;
+  if (!S.offline) return;
+  const dd = S.lastSeen ? dayDiff(S.lastSeen) : 0;
+  $('off-seen').textContent = S.lastSeen
+    ? 'Last seen ' + (dd <= 0 ? 'today' : dd === 1 ? 'yesterday' : dateText(S.lastSeen)) + ' ' + hm(S.lastSeen) + ' · ' + ago(S.lastSeen)
+    : 'No answer through the relay';
+  const name = S.status ? 'The ' + brand() : 'Your phone';
+  $('off-text').textContent = name + ' isn’t answering. Check its Wi‑Fi and that SMS Forwarder is still running. New SMS will appear once it’s back.';
+  const count = S.probing ? 'Checking…' : 'Retrying automatically in ' + S.countdown + ' s';
+  $('off-count').textContent = count;
+  $('off-retry').disabled = S.probing;
+  $('off-label').hidden = !S.convs.length;
+  for (const el of $$('.off-bar-text')) el.textContent = 'Phone offline · ' + (S.probing ? 'checking…' : 'retrying in ' + S.countdown + ' s');
+}
+async function probe() {
+  if (S.probing || !S.offline) return;
+  S.probing = true;
+  paintOffline();
+  let err = null, ok = false;
+  if (await S.relay.ping()) {
+    try {
+      await loadStatus();
+      await refreshList();
+      ok = true;
+    } catch (e) { err = e; }
+  }
+  if (!S.offline) return; // unpaired meanwhile
+  S.probing = false;
+  if (ok || (err && err.code !== 'offline' && err.code !== 'bad-response')) {
+    stopOffline();
+    S.listSig = '';
+    renderList();
+    if (err) return handleErr(err);
+    haptic('success');
+    if (S.screen === 'chat') refreshThread(false).catch(handleErr);
+    schedulePoll();
+  } else {
+    S.countdown = 20;
+    paintOffline();
+  }
+}
+
+// ---------------------------------------------------------------- chat
+function paintChatHeader(info) {
+  const c = S.convs.find((x) => x.key === S.chatKey) || {};
+  const name = info.name || c.name || info.number || c.number || S.chatKey;
+  const number = info.number || c.number || '';
+  const av = $('chat-av');
+  av.dataset.tone = String(c.tone ?? toneOf(S.chatKey));
+  av.textContent = c.initials || initialsOf(info.name || c.name);
+  $('chat-name').textContent = name;
+  $('chat-number').textContent = number && number !== name ? number : (info.canReply === false || c.canReply === false ? 'Business sender' : '');
+  const can = (info.canReply ?? c.canReply) !== false;
+  $('composer').hidden = !can;
+  $('noreply').hidden = can;
+}
+function openChat(key, info) {
+  S.chatKey = key; S.thread = null; S.threadSig = ''; S.seenIds = new Set();
+  paintChatHeader(info || {});
+  $('thread-inner').replaceChildren(h('div', { class: 'thread-note' }, h('span', { class: 'spinner big' })));
+  $('msg').value = ''; growComposer();
+  show('chat');
+  refreshThread(true).then(() => schedulePoll(), handleErr);
+}
+async function refreshThread(first) {
+  const key = S.chatKey, t0 = Date.now();
+  if (!key) return;
+  const d = await S.relay.call('thread', { key, limit: 200 });
+  if (S.chatKey !== key) return;
+  S.thread = { conversation: d.conversation || {}, items: Array.isArray(d.items) ? d.items : [] };
+  S.lastSeen = Date.now();
+  const mine = S.pending.get(key);
+  if (mine) S.pending.set(key, mine.filter((p) => !(p.status === 'sent' && p.sentAt <= t0)));
+  const last = S.thread.items[S.thread.items.length - 1];
+  S.read.set(key, Math.max(last ? last.time : 0, (S.convs.find((c) => c.key === key) || {}).time || 0));
+  paintChatHeader(S.thread.conversation);
+  renderThread(first);
+}
+const STATUS = {
+  sent: ['', 'Sent', 'check', 2.6], delivered: ['', 'Delivered', 'check', 2.6],
+  sending: ['sending', 'Sending…', 'clock', 2.2], failed: ['failed', 'Not sent', 'alert', 2.2],
+};
+function buildItem(it, fresh) {
+  if (it.kind === 'missed') return h('div', { class: 'missed-row' }, h('span', null, icon('call', 13, 2.2), 'Missed call · ' + hm(it.time)));
+  const out = it.kind === 'out';
+  const meta = h('div', { class: 'meta-line' }, h('span', null, hm(it.time)));
+  if (it.viaTelegram) meta.append(h('span', { class: 'via' }, icon('plane', 11, 2.2), 'via Telegram'));
+  const st = out && STATUS[it.status];
+  if (st) {
+    meta.append(h('span', { class: 'st ' + st[0] }, icon(st[2], 12, st[3]), st[1]));
+    if (it.status === 'failed') {
+      const rid = 'r' + it.id;
+      S.retry.set(rid, it);
+      meta.append(h('button', { type: 'button', class: 'link-btn', 'data-retry-id': rid, 'aria-label': 'Retry sending this SMS' }, 'Retry'));
+    }
+  }
+  const m = h('div', { class: 'm' + (out ? ' out' : '') + (it.local && it.status !== 'sent' ? ' pending' : '') + (fresh ? ' new' : '') },
+    h('div', { class: 'bubble' }, it.body || ''), meta);
+  if (it.error) m.append(h('div', { class: 'err-line' }, it.error));
+  return m;
+}
+function renderThread(forceBottom) {
+  if (!S.thread) return;
+  const items = S.thread.items.concat(S.pending.get(S.chatKey) || []);
+  const sig = JSON.stringify(items) + midnight(Date.now());
+  if (sig === S.threadSig) return;
+  S.threadSig = sig;
+  const sc = $('thread');
+  const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140;
+  const firstPaint = S.seenIds.size === 0;
+  S.retry.clear();
+  const nodes = [];
+  let day = null;
+  for (const it of items) {
+    const d = midnight(it.time);
+    if (d !== day) { day = d; nodes.push(h('div', { class: 'day' }, h('span', null, dayLabel(it.time)))); }
+    nodes.push(buildItem(it, !firstPaint && !S.seenIds.has(it.id)));
+    S.seenIds.add(it.id);
+  }
+  if (!items.length) nodes.push(h('div', { class: 'thread-note' }, 'No messages yet'));
+  $('thread-inner').replaceChildren(...nodes);
+  if (forceBottom || near) sc.scrollTop = sc.scrollHeight;
+}
+async function sendChat(body, again) {
+  const key = S.chatKey;
+  if (!key || !body) return;
+  const to = (S.thread && S.thread.conversation.raw) || key;
+  const p = again || { id: 'local:' + (++seq), kind: 'out', body, local: true, viaTelegram: true };
+  Object.assign(p, { time: Date.now(), status: 'sending', error: null });
+  if (!again) S.pending.set(key, (S.pending.get(key) || []).concat(p));
+  if (!S.thread) S.thread = { conversation: {}, items: [] };
+  renderThread(true);
+  try {
+    await S.relay.call('send', { to, body }, 30000);
+    Object.assign(p, { status: 'sent', sentAt: Date.now() });
+    haptic('success');
+    if (S.chatKey === key) { renderThread(true); refreshThread(false).catch(() => {}); }
+  } catch (e) {
+    p.status = 'failed';
+    p.error = e.code === 'offline' || e.code === 'bad-response' ? 'No answer from your phone' : e.message;
+    haptic('error');
+    if (S.chatKey === key) renderThread(true);
+    if (e.code !== 'send-failed') handleErr(e);
+  }
+}
+function growComposer() {
+  const ta = $('msg');
+  ta.style.height = '48px';
+  ta.style.height = Math.min(ta.scrollHeight + 2, 132) + 'px';
+  $('chat-send').disabled = !ta.value.trim();
+}
+function submitChat() {
+  const ta = $('msg');
+  const body = ta.value.trim();
+  if (!body) return;
+  ta.value = '';
+  growComposer();
+  sendChat(body);
+}
+
+// ---------------------------------------------------------------- new SMS
+const natFormat = (d) => [d.slice(0, 3), d.slice(3, 6), d.slice(6, 8), d.slice(8, 10), d.slice(10)].filter(Boolean).join(' ');
+function toParts() {
+  const v = $('to').value.trim();
+  const digits = v.replace(/\D/g, '');
+  const intl = v.startsWith('+') || v.startsWith('00');
+  const d = intl ? (v.startsWith('00') ? digits.slice(2) : digits) : digits.replace(/^0/, '');
+  return { intl, digits: d, raw: d ? (intl ? '+' : '+90') + d : '' };
+}
+function paintNew() {
+  const { intl, digits } = toParts();
+  const body = $('body').value;
+  const info = smsInfo(body);
+  $('cc').classList.toggle('off', intl);
+  $('to-clear').hidden = !$('to').value;
+  $('counter').textContent = `${info.n} / ${info.cap} · ${info.parts} SMS`;
+  $('new-send').disabled = S.sending || !body.trim() || digits.length < 3 || digits.length > 18;
+  const hint = $('to-hint');
+  hint.classList.toggle('picked', !!S.picked);
+  hint.textContent = S.picked ? 'To ' + S.picked : 'One recipient per SMS. Type a number or pick a recent one.';
+}
+let sugTimer, sugSeq = 0;
+function querySuggestions(now) {
+  clearTimeout(sugTimer);
+  sugTimer = setTimeout(async () => {
+    const my = ++sugSeq;
+    const q = toParts().digits;
+    let results = [];
+    try { results = (await S.relay.call('contacts', { q })).results || []; } catch (_) { /* suggestions are optional */ }
+    if (my !== sugSeq || S.screen !== 'new') return;
+    const box = $('sug'), title = $('sug-title');
+    box.hidden = title.hidden = !results.length;
+    title.textContent = q ? `Matching “${q}”` : 'Recent';
+    box.replaceChildren(...results.slice(0, 20).map((r) => h('button', { type: 'button', 'data-raw': r.raw, 'data-name': r.name || '' },
+      h('span', { class: 'av sm', 'data-tone': String(toneOf(r.raw)), 'aria-hidden': 'true' }, initialsOf(r.name)),
+      h('span', { class: 'grow' }, h('span', { class: 's-name' }, r.name || r.number || r.raw),
+        h('span', { class: 's-num' }, r.name ? r.number || r.raw : 'Not in contacts')),
+      r.recent ? h('span', { class: 's-when' }, listTime(r.recent) === hm(r.recent) ? 'Today' : listTime(r.recent)) : null)));
+  }, now ? 0 : 250);
+}
+function setTo(raw) {
+  const m = /^\+90(\d+)$/.exec(raw);
+  $('to').value = m ? natFormat(m[1]) : raw;
+}
+function openNew() {
+  $('to').value = ''; $('body').value = ''; S.picked = null;
+  $('new-error').hidden = true;
+  $('sug').hidden = $('sug-title').hidden = true;
+  paintNew();
+  show('new');
+  querySuggestions(true);
+}
+async function submitNew() {
+  const { raw } = toParts();
+  const body = $('body').value.trim();
+  if ($('new-send').disabled || !raw || !body) return;
+  const btn = $('new-send'), err = $('new-error');
+  S.sending = true; err.hidden = true;
+  const label = Array.from(btn.childNodes);
+  btn.replaceChildren(h('span', { class: 'spinner' }), 'Sending…');
+  paintNew();
+  try {
+    await S.relay.call('send', { to: raw, body }, 30000);
+    haptic('success');
+    const name = S.picked && S.picked !== $('to').value ? S.picked : null;
+    openChat(raw, { name, number: raw.startsWith('+90') ? '+90 ' + natFormat(raw.slice(3)) : raw });
+  } catch (e) {
+    haptic('error');
+    err.textContent = e.code === 'offline' || e.code === 'bad-response' ? 'No answer from your phone. The SMS was not confirmed.' : e.message;
+    err.hidden = false;
+    if (e.code !== 'send-failed') handleErr(e);
+  }
+  S.sending = false;
+  btn.replaceChildren(...label);
+  paintNew();
+}
+
+// ---------------------------------------------------------------- settings sheet
+let sheetReturn = null;
+function openSheet() {
+  const s = S.status, b = s && s.battery;
+  const net = { wifi: 'Wi‑Fi', cellular: 'Mobile data', none: 'No network' };
+  $('set-device').textContent = s
+    ? [s.device, b && b.percent != null ? b.percent + '%' + (b.charging ? ' charging' : '') : null, S.offline ? 'offline' : net[s.network]].filter(Boolean).join(' · ')
+    : S.offline ? 'Offline' : '—';
+  $('set-relay').textContent = S.host || '—';
+  sheetReturn = document.activeElement;
+  const bd = $('backdrop');
+  bd.hidden = false;
+  void bd.offsetWidth;
+  bd.classList.add('open');
+  $('sheet').focus();
+}
+function closeSheet() {
+  const bd = $('backdrop');
+  if (bd.hidden) return;
+  bd.classList.remove('open');
+  setTimeout(() => { bd.hidden = true; }, 240);
+  if (sheetReturn && sheetReturn.focus) sheetReturn.focus();
+}
+
+// ---------------------------------------------------------------- boot
+function setHost(host, save) {
+  S.host = host;
+  S.relay = new Relay(host);
+  S.saveHost = !!save;
+}
+/** Called after a verified reply: only then is a relay host from a link or QR remembered. */
+function hostProven() {
+  if (!S.saveHost) return;
+  S.saveHost = false;
+  store.set('relay_host', S.host);
+}
+function wire() {
+  for (const el of $$('[data-icon]')) el.innerHTML = svg(el.dataset.icon, +el.dataset.size || 18, +el.dataset.sw || 2);
+  buildPairing();
+  $('list').addEventListener('click', onListClick);
+  $('q').addEventListener('input', (e) => { S.query = e.target.value; renderList(); });
+  $('fab').addEventListener('click', () => { haptic('light'); openNew(); });
+  $('btn-more').addEventListener('click', openSheet);
+  $('btn-more-off').addEventListener('click', openSheet);
+  $('set-close').addEventListener('click', closeSheet);
+  $('set-forget').addEventListener('click', forget);
+  $('backdrop').addEventListener('click', (e) => { if (e.target === e.currentTarget) closeSheet(); });
+  $('off-retry').addEventListener('click', probe);
+  for (const b of $$('[data-retry]')) b.addEventListener('click', probe);
+  for (const b of $$('[data-back]')) b.addEventListener('click', goBack);
+
+  $('msg').addEventListener('input', growComposer);
+  $('msg').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); submitChat(); }
+  });
+  $('chat-send').addEventListener('click', () => { submitChat(); $('msg').focus(); });
+  $('thread').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-retry-id]');
+    const it = b && S.retry.get(b.dataset.retryId);
+    if (it) sendChat(it.body, it.local ? it : null);
+  });
+
+  $('to').addEventListener('input', () => {
+    const el = $('to');
+    const atEnd = el.selectionStart === el.value.length;
+    let v = el.value.replace(/[^\d+ ]/g, '').replace(/(?!^)\+/g, '');
+    if (atEnd && !v.startsWith('+') && !v.startsWith('00')) v = natFormat(v.replace(/\D/g, '').replace(/^0/, ''));
+    if (v !== el.value) el.value = v;
+    S.picked = null;
+    paintNew();
+    querySuggestions(false);
+  });
+  $('to-clear').addEventListener('click', () => { $('to').value = ''; S.picked = null; paintNew(); querySuggestions(true); $('to').focus(); });
+  $('sug').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    setTo(b.dataset.raw);
+    S.picked = b.dataset.name || $('to').value;
+    $('sug').hidden = $('sug-title').hidden = true;
+    sugSeq++;
+    haptic('select');
+    paintNew();
+    $('body').focus();
+  });
+  $('body').addEventListener('input', paintNew);
+  $('new-send').addEventListener('click', submitNew);
+
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') goBack(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !S.offline) schedulePoll(0);
+  });
+}
+async function boot() {
+  tgTry((t) => t.ready());
+  tgTry((t) => t.expand());
+  tgTry((t) => tgAtLeast('7.7') && t.disableVerticalSwipes());
+  if (tgAtLeast('6.1')) {
+    html.classList.add('tg-back');
+    tgTry((t) => t.BackButton.onClick(goBack));
+  }
+  tgTry((t) => t.onEvent('themeChanged', applyTheme));
+  applyTheme();
+  wire();
+
+  const fromLink = cleanHost(new URLSearchParams(location.search).get('relay'));
+  const saved = cleanHost(await store.get('relay_host'));
+  if (fromLink) setHost(fromLink, fromLink !== saved);
+  else if (saved) setHost(saved, false);
+  if (!S.relay) return showMsg('norelay');
+
+  const code = normaliseCode(await store.get('pair_code'));
+  if (code.length !== CODE_LENGTH) return show('pair');
+  await S.relay.setCode(code);
+  enterApp(false);
+}
+boot().catch((e) => {
+  console.error(e);
+  toast('SMS Forwarder could not start: ' + (e && e.message ? e.message : 'unknown error'));
+});
