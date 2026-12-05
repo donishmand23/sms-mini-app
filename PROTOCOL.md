@@ -22,8 +22,48 @@ inline `web_app` buttons with the URL
 
     https://donishmand23.github.io/sms-mini-app/?relay=<relay host>
 
-`relay host` is the jprq hostname, e.g. `sms-donish.ux.live` (no scheme). The Mini App prefers the
-`relay` query parameter and saves it; it falls back to the stored `relay_host`.
+`relay host` is the jprq hostname, e.g. `sms-donish.ux.live` (no scheme). The Mini App uses the
+`relay` query parameter, or the stored `relay_host` when there is none. When both are hosts of the
+same phone (see "Relay host failover") it starts with the stored one, the last host that worked.
+A host is stored only after a verified encrypted reply came from it.
+
+## Relay host failover
+
+jprq frees a tunnel only when its event connection reaches EOF. If the phone vanishes without
+closing (Wi‑Fi dropped, carrier NAT expired, reset), jprq keeps the subdomain "busy" and routes
+visitors to the dead tunnel until the server restarts. So the phone may be on one of three hosts.
+
+**Candidates.** For a host `<sub>.<domain>`: `<base>` is `<sub>` without a trailing `-2` or `-3`;
+the candidates are `<base>`, `<base>-2`, `<base>-3` on the same domain, in that order, leaving out
+any whose subdomain would exceed 38 characters. `sms-donish-2.ux.live` →
+`sms-donish.ux.live`, `sms-donish-2.ux.live`, `sms-donish-3.ux.live`. IP addresses and dotless
+hosts have no alternatives. A configured subdomain should not itself end in `-2` or `-3`.
+
+**Phone.**
+- Opens the configured subdomain (the base); on `subdomain is busy` it tries the next candidate.
+- While on `-2`/`-3` it tries every 10 minutes to open the base; once that opens it updates the
+  links (menu button) and closes the fallback tunnel.
+- The tunnel lives on cellular when there is any (Wi‑Fi toggling never touches it), with Wi‑Fi or
+  whatever the default network is as fallback. Moving between networks opens the new tunnel first
+  (on another candidate, since the old one still holds its subdomain), then closes the old one.
+- Every tunnel it drops on purpose is closed gracefully (FIN, then waiting for the server's FIN),
+  and it writes one ignored byte on the event connection every 25 s so carrier NAT keeps it alive.
+
+**Mini App.**
+1. Requests go to the current host (the last one that worked).
+2. If a request fails with no answer, a timeout, an unverifiable reply or `401 bad-key`, it sends
+   `GET /v1/ping` to all other candidates at once (4 s timeout) and tries the ones that answer `ok`,
+   in the order they answered.
+3. A candidate is ours only once an encrypted reply verifies; it then becomes the current host and
+   is stored as `relay_host`. A `401 bad-key` from a candidate means another phone: keep looking.
+   An encrypted error (`forbidden`, `stale`, …) does come from our phone: switch, then show it.
+4. If no candidate verifies, the original error stands: `401 bad-key` from the current host still
+   means the pairing changed; anything else is "phone offline".
+5. `status`, `list`, `thread` and `contacts` are re-sent on the new host. `send` is not (the first
+   attempt may have reached the phone): the new host is proven with `status` and the send fails
+   with "not confirmed", so the user can retry.
+6. The offline probe pings all candidates (the current host with the usual 7 s timeout) and, when
+   paired, proves a new host with `status` before switching.
 
 ## Transport
 
@@ -39,7 +79,8 @@ inline `web_app` buttons with the URL
 - Plain-text (unencrypted) error replies, used only when the phone can't decrypt:
   - `401` body `bad-key`: the envelope did not decrypt (wrong or reset pairing). Mini App shows pairing.
   - `400` body `bad-request`: malformed envelope, body over 64 KB.
-- `GET /v1/ping` → `200` body `ok` (unencrypted, reveals nothing; used for "phone online?").
+- `GET /v1/ping` → `200` body `ok` (unencrypted, reveals nothing; used for "phone online?" and to
+  find the phone's current relay host).
 - Any other path → `404`.
 
 ### Request plaintext (JSON)

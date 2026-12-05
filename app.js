@@ -1,7 +1,7 @@
 // SMS Forwarder Mini App — UI. All SMS data lives in memory only; nothing is written to disk
 // except the pairing code and relay host (Telegram SecureStorage where available).
 import { CODE_LENGTH, normaliseCode } from './crypto.js';
-import { ApiError, ERROR_TEXT, Relay, cleanHost, haptic, store, tg, tgAtLeast, tgTry } from './api.js';
+import { ApiError, ERROR_TEXT, Relay, cleanHost, haptic, hostCandidates, store, tg, tgAtLeast, tgTry } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -751,8 +751,14 @@ function closeSheet() {
 // ---------------------------------------------------------------- boot
 function setHost(host, save) {
   S.host = host;
-  S.relay = new Relay(host);
+  S.relay = new Relay(host, relayMoved);
   S.saveHost = !!save;
+}
+/** The phone answered (verified) on another of its relay hosts: use and remember that one. */
+function relayMoved(host) {
+  S.host = host;
+  S.saveHost = false;
+  store.set('relay_host', host);
 }
 /** Called after a verified reply: only then is a relay host from a link or QR remembered. */
 function hostProven() {
@@ -830,7 +836,9 @@ async function boot() {
 
   const fromLink = cleanHost(new URLSearchParams(location.search).get('relay'));
   const saved = cleanHost(await store.get('relay_host'));
-  if (fromLink) setHost(fromLink, fromLink !== saved);
+  // The same phone's hosts (sms-x, sms-x-2, sms-x-3): start with the last one that worked.
+  if (fromLink && saved && hostCandidates(fromLink).includes(saved)) setHost(saved, false);
+  else if (fromLink) setHost(fromLink, fromLink !== saved);
   else if (saved) setHost(saved, false);
   if (!S.relay) return showMsg('norelay');
 
