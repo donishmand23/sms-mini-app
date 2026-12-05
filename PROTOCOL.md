@@ -107,11 +107,43 @@ Phone checks, in order (any failure → encrypted `{"ok":false,"error":"<code>"}
 All times are Unix milliseconds. Numbers: `number` is display formatting (`+90 537 409 78 26`),
 `raw` is what to send to.
 
-### `status` → 
+### `status` →
 ```json
-{"device":"Xiaomi 11 Lite 5G NE","battery":{"percent":84,"charging":true},"network":"wifi|cellular|none",
- "forwarding":true,"botListening":true,"now":1796477587000}
+{"device":"Xiaomi 11 Lite 5G NE",
+ "battery":{"percent":100,"charging":true,"plug":"ac|usb|wireless|none|other","full":true,"tempC":26.4,
+            "health":"good|overheat|dead|over-voltage|cold"},
+ "network":"wifi|cellular|none","forwarding":true,"botListening":true,"now":1796477587000,
+ "net":{"wifi":{"validated":true,"rssi":-58,"level":3},
+        "cellular":{"data":true,"carrier":"Turkcell","level":4,"radio":"4G|5G|3G|2G","simReady":true},"vpn":false},
+ "relay":{"state":"connected|connecting|error|off","host":"sms-donish-2.ux.live","since":1796477000000},
+ "forwarded":{"last":1796477500000,"today":12,"queued":0},
+ "system":{"android":"14","patch":"2025-08-01","app":"1.0","bootAt":1796470000000,"appStartAt":1796476000000,
+           "storageFree":51234567890,"storageTotal":118000000000},
+ "health":{"readSms":true,"sendSms":true,"calls":true,"contacts":true,"batteryUnrestricted":true}}
 ```
+Only `device`, `battery.percent`, `battery.charging`, `network`, `forwarding`, `botListening` and `now` are sent by
+every phone build. Everything else is optional: older builds leave it out, and the Mini App shows a row, tile
+or warning only for what it received (unknown values are shown as text, never trusted as markup).
+
+- `battery`: `plug` is the power source (`none` = running on battery); `full` is Android's "full" state;
+  `tempC` in °C; `health` may be null when Android does not report it.
+- `network` is the phone's default network. `net.wifi` is absent when the phone is not on Wi‑Fi; `validated`
+  false means connected without internet; `rssi` in dBm; `level` 0–4. `net.cellular.data` true means mobile
+  data is up (the backup path while on Wi‑Fi); `level` 0–4; `simReady` false means the SIM cannot receive SMS.
+- `relay`: the phone's own view of its jprq tunnel; `since` is when the current tunnel came up.
+- `forwarded`: `last` is the time of the last SMS forwarded to Telegram (null if none yet), `today` the count
+  since local midnight, `queued` the number still waiting to be forwarded.
+- `system`: `patch` is the Android security patch date (`YYYY-MM-DD`), `app` the SMS Forwarder version,
+  `bootAt` / `appStartAt` when the phone booted and the app's service started, storage in bytes.
+- `health`: runtime permissions the app holds and whether it is exempt from battery optimisation.
+- Timestamps are on the phone's clock; the Mini App measures them against `now`, not its own clock.
+
+The Mini App shows this on its **Phone** screen (opened from the status pill above the chat list, which itself
+carries the battery level and network type). It warns, in amber or red, when: the phone is not plugged in
+(red at ≤ 15 %), the battery is ≥ 40 °C (red at ≥ 45 °C) or its health is not `good`, `network` is `none` or
+`cellular`, Wi‑Fi is not `validated` or its level is ≤ 1, `simReady` is false, `relay.state` is not `connected`,
+`forwarding` or `botListening` is false, `queued` > 0, a permission is missing, `batteryUnrestricted` is false,
+free storage is under 2 GB (red under 500 MB), or `now` differs from the Mini App's clock by more than 90 s.
 
 ### `list` (args `{}`) →
 ```json
@@ -144,6 +176,6 @@ Up to 20 matches from phone contacts and recent conversations, matched on name o
 
 ## Polling
 
-The Mini App polls `list` every 5 s while the list is visible and `thread` every 3 s while a chat is open,
-only while the page is visible. `GET /v1/ping` failing (or fetch errors) → "phone offline" state with
+The Mini App polls `list` every 5 s while the list is visible (plus `status` once a minute), `thread` every
+3 s while a chat is open and `status` every 5 s while the Phone screen is open, only while the page is visible. `GET /v1/ping` failing (or fetch errors) → "phone offline" state with
 the last data it received (kept in memory only, so messages are never written to disk by the Mini App).

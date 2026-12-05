@@ -29,7 +29,7 @@ Telegram Mini App  ──HTTPS──►  relay (jprq tunnel)  ──TCP──►
    `HKDF-SHA256(code, salt "sms-forwarder-miniapp-v1", info "aes-256-gcm")` → AES-256-GCM key.
 4. The Mini App stores the code in Telegram `SecureStorage` (Keychain / Keystore) when the
    client supports it, otherwise `DeviceStorage`, otherwise `localStorage`.
-   **⋯ → Forget pairing on this device** deletes it.
+   **status pill → Phone → Forget pairing on this device** deletes it.
 
 Besides the key, the phone checks Telegram's signed `initData` on every request, so only the
 phone owner's Telegram account is served. Requests carry a timestamp and a one-time nonce
@@ -41,7 +41,7 @@ phone owner's Telegram account is served. Requests carry a timestamp and a one-t
 | --- | --- |
 | `index.html` | Markup and the Content-Security-Policy |
 | `app.css` | "Daylight" theme and a dark variant that follows Telegram's colour scheme |
-| `app.js` | Screens: pairing, conversations, chat, new SMS, offline state, settings |
+| `app.js` | Screens: pairing, conversations, chat, new SMS, offline state, phone status |
 | `api.js` | Telegram bridge, storage, encrypted transport |
 | `crypto.js` | HKDF + AES-GCM envelopes (WebCrypto) |
 | `PROTOCOL.md` | Mini App ↔ phone protocol |

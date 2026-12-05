@@ -10,9 +10,9 @@
 <meta name="format-detection" content="telephone=no">
 <title>SMS Forwarder</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="app.css?v=3">
+<link rel="stylesheet" href="app.css?v=5">
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=5"></script>
 </head>
 <body>
 <div id="app">
@@ -62,13 +62,14 @@
   <!-- Conversations -->
   <section class="screen root" id="s-list" aria-label="Conversations">
     <div class="list-top" id="list-top">
-      <div class="status-pill">
+      <button type="button" class="status-pill" id="btn-more" aria-label="Phone status and settings">
         <span class="dot" aria-hidden="true"></span>
         <span id="status-text">Connecting…</span>
+        <span class="pill-hint" id="pill-hint" aria-hidden="true" hidden></span>
         <span class="grow"></span>
-        <span class="e2e"><span data-icon="lock" data-size="13" data-sw="2.2"></span><span class="e2e-long">End-to-end encrypted</span><span class="e2e-short">Encrypted</span></span>
-        <button type="button" class="icon-btn more" id="btn-more" aria-label="Settings"><span data-icon="more" data-size="18"></span></button>
-      </div>
+        <span class="e2e"><span data-icon="lock" data-size="13" data-sw="2.2"></span><span class="e2e-long">Encrypted</span></span>
+        <span class="chev" data-icon="chevron" data-size="16" data-sw="2.2"></span>
+      </button>
       <div class="search">
         <label for="q" class="sr">Search chats</label>
         <span class="search-ico" data-icon="search" data-size="18"></span>
@@ -83,7 +84,7 @@
             <h2>Your phone is offline</h2>
             <div class="off-seen" id="off-seen"></div>
           </div>
-          <button type="button" class="icon-btn" id="btn-more-off" aria-label="Settings"><span data-icon="more" data-size="18"></span></button>
+          <button type="button" class="icon-btn" id="btn-more-off" aria-label="Phone status and settings"><span data-icon="more" data-size="18"></span></button>
         </div>
         <p id="off-text"></p>
         <div class="off-actions">
@@ -157,21 +158,21 @@
       </div>
     </footer>
   </section>
-</div>
 
-<!-- Settings sheet -->
-<div class="backdrop" id="backdrop" hidden>
-  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1">
-    <div class="grabber" aria-hidden="true"></div>
-    <h2 id="sheet-title">SMS Forwarder</h2>
-    <dl class="kv">
-      <div><dt>Phone</dt><dd id="set-device">—</dd></div>
-      <div><dt>Relay</dt><dd id="set-relay" class="mono">—</dd></div>
-      <div><dt>Encryption</dt><dd>AES-256-GCM, key only on your devices</dd></div>
-    </dl>
-    <button type="button" class="btn danger wide" id="set-forget">Forget pairing on this device</button>
-    <button type="button" class="btn ghost wide" id="set-close">Close</button>
-  </div>
+  <!-- Phone: live status of the home phone, relay and pairing -->
+  <section class="screen push" id="s-phone" aria-labelledby="phone-title">
+    <header class="bar">
+      <button type="button" class="icon-btn back" data-back aria-label="Back to chats"><span data-icon="back" data-size="24"></span></button>
+      <h1 class="bar-h" id="phone-title">Phone</h1>
+      <span class="enc-pill"><span data-icon="lock" data-size="12" data-sw="2.2"></span>Encrypted</span>
+    </header>
+    <div class="off-bar" role="status"><span data-icon="wifiOff" data-size="15"></span><span class="off-bar-text grow"></span><button type="button" class="link-btn" data-retry>Retry</button></div>
+    <div class="scroll phone-body" id="phone-body">
+      <div class="phone-view" id="phone-view"></div>
+      <button type="button" class="btn danger wide" id="set-forget">Forget pairing on this device</button>
+      <p class="hint phone-foot">Removes the pairing code from this device only. Your phone keeps forwarding SMS to Telegram.</p>
+    </div>
+  </section>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
