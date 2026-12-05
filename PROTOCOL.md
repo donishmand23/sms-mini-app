@@ -59,7 +59,7 @@ hosts have no alternatives. A configured subdomain should not itself end in `-2`
    An encrypted error (`forbidden`, `stale`, …) does come from our phone: switch, then show it.
 4. If no candidate verifies, the original error stands: `401 bad-key` from the current host still
    means the pairing changed; anything else is "phone offline".
-5. `status`, `list`, `thread` and `contacts` are re-sent on the new host. `send` is not (the first
+5. `status`, `list`, `calls`, `thread` and `contacts` are re-sent on the new host. `send` is not (the first
    attempt may have reached the phone): the new host is proven with `status` and the send fails
    with "not confirmed", so the user can retry.
 6. The offline probe pings all candidates (the current host with the usual 7 s timeout) and, when
@@ -155,6 +155,26 @@ free storage is under 2 GB (red under 500 MB), or `now` differs from the Mini Ap
 - `tone` 0–7 picks the avatar tint. `code` is the latest verification code found in the latest message, or null.
 - `name` is null when the number is not in contacts. `canReply` is false for business senders.
 - At most 200 conversations, newest first.
+- `previewKind` `missed` only appears in the mixed list (no `kind`, see below).
+
+Args `{"kind":"sms"}` → SMS conversations only: a conversation that has nothing but missed calls is left
+out, and `preview`, `previewKind`, `time`, `unread` and `code` come from its newest SMS. Without `kind` the
+list is mixed, as before: SMS and missed calls together, each conversation described by its newest item.
+Phone builds from before this argument ignore it and answer with the mixed list.
+
+### `calls` (args `{"limit":300}`, optional) →
+```json
+{"calls":[{"id":"c123","key":"+905374097826","name":"Ahmet Abi","number":"+90 537 409 78 26",
+  "raw":"+905374097826","initials":"AA","tone":3,"time":1796477587000,"unread":true,"canReply":true,"hasChat":true}]}
+```
+- One entry per missed call, newest first, at most `limit` (default 300).
+- `key` is the conversation id of that caller, the same one `thread` and `send` take.
+- `name` and `initials` are null when the number is not in contacts. `tone` 0–7 as in `list`.
+- `canReply` is false when the caller is not a number that can be messaged or called back (withheld,
+  unknown). `hasChat` is true when there are SMS with this number.
+- There is no op to mark a call as read: `unread` is the phone's own flag.
+- Phone builds without this op answer `{"ok":false,"error":"bad-op"}` (any error that is not `stale`,
+  `replay` or `forbidden` is read the same way).
 
 ### `thread` (args `{"key":"...","limit":200}`) →
 ```json
@@ -176,6 +196,11 @@ Up to 20 matches from phone contacts and recent conversations, matched on name o
 
 ## Polling
 
-The Mini App polls `list` every 5 s while the list is visible (plus `status` once a minute), `thread` every
+The list screen has two tabs, **Messages** and **Calls**. The Mini App polls the one in view every 5 s
+while it is visible (`list` with `kind` `sms`, or `calls`), the other one every 30 s so its unread badge stays
+right, and `status` once a minute. `calls` is also fetched once when the app opens. If the phone does not
+know `calls`, the Calls tab says "Update SMS Forwarder on the phone to see calls here", Messages uses the
+mixed `list`, and `calls` is tried again once a minute. Missed calls count as seen (in memory only) once the
+Calls tab has been looked at. It polls `thread` every
 3 s while a chat is open and `status` every 5 s while the Phone screen is open, only while the page is visible. `GET /v1/ping` failing (or fetch errors) → "phone offline" state with
 the last data it received (kept in memory only, so messages are never written to disk by the Mini App).

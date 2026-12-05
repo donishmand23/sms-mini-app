@@ -34,11 +34,35 @@ const ICONS = {
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
   wifi: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
   signal: '<path d="M4 20v-3M9.3 20v-7M14.6 20V9M20 20V4"/>',
+  missed: '<path d="M9 8H4v5"/><path d="m4 8 8 8 8-8"/>',
+  msg: '<path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.4L3 20.5l1.6-5.2A8.4 8.4 0 1 1 21 11.5z"/>',
+  dial: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/>',
   relay: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
 };
 const svg = (name, size = 18, sw = 2) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 const icon = (name, size, sw) => { const s = document.createElement('span'); s.dataset.icon = name; s.innerHTML = svg(name, size, sw); return s; };
+
+// Empty-state illustrations (trusted constants, coloured by the theme through classes).
+const ART_PHONE = '<circle cx="110" cy="74" r="64" class="art-halo"/><circle cx="110" cy="74" r="45" class="art-halo2"/>'
+  + '<path d="M60 57a29 29 0 0 0 0 34M47 46a47 47 0 0 0 0 56M160 57a29 29 0 0 1 0 34M173 46a47 47 0 0 1 0 56" class="art-wave" stroke-width="2.5" stroke-linecap="round"/>'
+  + '<rect x="84" y="26" width="52" height="96" rx="13" class="art-dev" stroke-width="2"/><rect x="102" y="34" width="16" height="4" rx="2" class="art-halo2"/>'
+  + '<rect x="94" y="54" width="32" height="6" rx="3" class="art-halo2"/><rect x="94" y="66" width="22" height="6" rx="3" class="art-halo"/><rect x="94" y="78" width="27" height="6" rx="3" class="art-halo"/>';
+const artSvg = (inner) => `<svg width="220" height="148" viewBox="0 0 220 148" fill="none" aria-hidden="true">${inner}</svg>`;
+const ART = {
+  calls: artSvg(ART_PHONE + '<circle cx="136" cy="112" r="17" class="art-badge ok" stroke-width="4"/><path d="m128 112.5 5.5 5.5 10-11.5" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  update: artSvg(ART_PHONE + '<circle cx="136" cy="112" r="17" class="art-badge acc" stroke-width="4"/><path d="M136 120v-15M129.5 111l6.5-6.5 6.5 6.5" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+  sms: artSvg('<circle cx="110" cy="74" r="64" class="art-halo"/><circle cx="110" cy="74" r="45" class="art-halo2"/>'
+    + '<path d="M62 44h62a12 12 0 0 1 12 12v24a12 12 0 0 1-12 12H84l-14 12V92h-8a12 12 0 0 1-12-12V56a12 12 0 0 1 12-12z" class="art-dev" stroke-width="2" stroke-linejoin="round"/>'
+    + '<rect x="64" y="58" width="56" height="6" rx="3" class="art-halo2"/><rect x="64" y="72" width="36" height="6" rx="3" class="art-halo"/>'
+    + '<path d="M118 82h42a11 11 0 0 1 11 11v16a11 11 0 0 1-11 11h-3v10l-12-10h-27a11 11 0 0 1-11-11V93a11 11 0 0 1 11-11z" class="art-acc"/>'
+    + '<circle cx="126" cy="101" r="3" fill="#fff"/><circle cx="139" cy="101" r="3" fill="#fff"/><circle cx="152" cy="101" r="3" fill="#fff"/>'),
+};
+function emptyState(art, title, text) {
+  const pic = h('div', { class: 'empty-art', 'aria-hidden': 'true' });
+  pic.innerHTML = ART[art];
+  return h('div', { class: 'empty rich' }, pic, h('b', null, title), text);
+}
 
 /** Tiny DOM builder. Untrusted text always goes through text nodes, never innerHTML. */
 function h(tag, props, ...kids) {
@@ -78,6 +102,10 @@ function patch(parent, items) {
 const S = {
   host: null, relay: null, screen: 'boot',
   status: null, convs: [], lastSeen: 0, listLoaded: false, listSig: '', query: '',
+  // Calls tab. callsSeen: calls up to this time no longer count in the badge; callsMark: the same
+  // for the dots on the rows, which stay until the tab is left so the new ones can be told apart.
+  tab: 'sms', calls: [], callsLoaded: false, callsOld: false, callsSig: '', callsSeen: 0, callsMark: 0,
+  listAt: 0, callsAt: 0, callGroups: new Map(), sheet: null,
   read: new Map(), copiedKey: null,
   chatKey: null, thread: null, threadSig: '', seenIds: new Set(), pending: new Map(), retry: new Map(),
   offline: false, countdown: 0, probing: false,
@@ -164,6 +192,8 @@ function show(name) {
   const prev = S.screen;
   if (prev === name) return;
   S.screen = name;
+  if (prev === 'list' && S.tab === 'calls') S.callsMark = S.callsSeen;
+  if (name !== 'list') closeSheet(true);
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   for (const s of $$('.screen')) {
     const id = s.id.slice(2);
@@ -176,6 +206,7 @@ function show(name) {
   schedulePoll(name === 'list' && S.listLoaded ? 300 : null);
 }
 function goBack() {
+  if (S.sheet) return closeSheet();
   if (!isPush(S.screen)) return;
   S.chatKey = null;
   show('list');
@@ -307,6 +338,7 @@ function onTouchMove(e) {
   if (!touch) return;
   if (e.touches.length !== 1) { if (touch.mode === 'swipe') endSwipe(false); touch = null; return; }
   const t = e.touches[0], dx = t.clientX - touch.x, dy = t.clientY - touch.y;
+  touch.mx = dx; touch.my = dy;
   if (!touch.mode) {
     if (touch.edge && dx > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) startSwipe();
     else if (Math.abs(dy) > 8 || Math.abs(dx) > 8) touch.mode = 'scroll';
@@ -323,6 +355,11 @@ function onTouchEnd() {
   if (touch && touch.mode === 'swipe') {
     const dt = Math.max(1, performance.now() - touch.t), w = $('app').clientWidth;
     endSwipe(touch.dx > w * 0.33 || (touch.dx > 40 && touch.dx / dt > 0.45));
+  } else if (touch && touch.mode === 'scroll' && touch.target.isConnected) {
+    const dx = touch.mx || 0, dy = touch.my || 0;
+    // Dragging the sheet down closes it; a sideways flick over the list changes the tab.
+    if (S.sheet) { if (dy > 56 && dy > Math.abs(dx) * 1.5 && touch.target.closest('#sheet-panel')) closeSheet(); }
+    else if (S.screen === 'list' && Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 2.2 && touch.target.closest('#list-card')) setTab(dx < 0 ? 'calls' : 'sms');
   }
   touch = null;
 }
@@ -496,10 +533,13 @@ async function forget() {
 function resetData() {
   stopOffline();
   clearTimeout(pollTimer);
-  Object.assign(S, { status: null, convs: [], listLoaded: false, listSig: '', chatKey: null, thread: null, lastSeen: 0, query: '' });
-  S.pending.clear(); S.read.clear(); S.threads.clear(); S.justSent.clear();
+  Object.assign(S, { status: null, convs: [], listLoaded: false, listSig: '', chatKey: null, thread: null, lastSeen: 0, query: '',
+    tab: 'sms', calls: [], callsLoaded: false, callsOld: false, callsSig: '', callsSeen: 0, callsMark: 0, listAt: 0, callsAt: 0 });
+  S.pending.clear(); S.read.clear(); S.threads.clear(); S.justSent.clear(); S.callGroups.clear();
+  closeSheet(true);
   $('q').value = '';
-  $('list').replaceChildren();
+  $('list').replaceChildren(); $('calls').replaceChildren();
+  paintTabs();
 }
 
 // ---------------------------------------------------------------- list
@@ -518,8 +558,8 @@ function paintStatus() {
   pill.setAttribute('aria-label', (S.status ? brand() + ' online' + (b && b.pct != null ? ', battery ' + b.pct + '%' + (b.charging ? ' charging' : '') : '') + (n ? ', ' + n + (n === 1 ? ' warning' : ' warnings') : '') : 'Connecting') + '. Phone status and settings');
   for (const el of $$('.from-text')) el.textContent = 'Sent from your ' + brand();
 }
-function skeleton() {
-  $('list').replaceChildren(...Array.from({ length: 7 }, () => h('div', { class: 'skel' }, h('i'), h('div', null, h('b'), h('b')))));
+function skeleton(el = $('list')) {
+  el.replaceChildren(...Array.from({ length: 7 }, () => h('div', { class: 'skel' }, h('i'), h('div', null, h('b'), h('b')))));
 }
 function isUnread(c) { return !!c.unread && !((S.read.get(c.key) || 0) >= c.time); }
 function buildRow(c) {
@@ -550,7 +590,13 @@ function paintCode(btn, copied) {
     h('span', { class: 'digits' }, fmtCode(code)), h('span', { class: 'sep' }),
     icon(copied ? 'check' : 'copy', 14, copied ? 2.6 : 2), h('span', null, copied ? 'Copied' : 'Copy')));
 }
+/** Paints both tabs' lists and the tab bar; each part only touches the page when its data changed. */
 function renderList() {
+  renderSms();
+  renderCalls();
+  paintTabs();
+}
+function renderSms() {
   const q = fold(S.query.trim()), qd = q.replace(/\D/g, '');
   const rows = !q ? S.convs : S.convs.filter((c) =>
     fold(c.name).includes(q) || fold(c.preview).includes(q) || fold(c.number).includes(q) ||
@@ -561,8 +607,10 @@ function renderList() {
   const list = $('list');
   if (!S.listLoaded) return;
   if (!rows.length) {
-    list.replaceChildren(h('div', { class: 'empty' }, h('b', null, q ? 'No matches' : 'No messages yet'),
-      q ? 'Nothing matches “' + S.query.trim() + '”.' : S.offline ? 'Nothing was received before the phone went offline.' : 'SMS and missed calls from your phone will show up here.'));
+    list.replaceChildren(q
+      ? h('div', { class: 'empty' }, h('b', null, 'No matches'), 'No message matches “' + S.query.trim() + '”.')
+      : emptyState('sms', 'No messages yet', S.offline ? 'Nothing was received before the phone went offline.'
+        : S.callsOld ? 'SMS and missed calls from your phone will show up here.' : 'SMS to your Turkish number will show up here.'));
     return;
   }
   if (list.firstElementChild && list.firstElementChild._key == null) list.replaceChildren(); // skeleton / empty state
@@ -608,19 +656,219 @@ async function loadStatus() {
   renderPhone();
 }
 async function refreshList() {
-  const d = await S.relay.call('list');
+  // A phone build without the `calls` op has no Calls tab to fill, so it keeps the mixed list.
+  const d = await S.relay.call('list', S.callsOld ? {} : { kind: 'sms' });
   S.convs = Array.isArray(d.conversations) ? d.conversations : [];
-  S.lastSeen = Date.now();
+  S.lastSeen = S.listAt = Date.now();
   S.listLoaded = true;
   renderList();
+}
+
+// ---------------------------------------------------------------- tabs and missed calls
+const TRANSPORT = new Set(['offline', 'bad-response', 'bad-key', 'forbidden', 'stale', 'replay']);
+async function refreshCalls() {
+  let d = null;
+  try { d = await S.relay.call('calls', { limit: 300 }); }
+  catch (e) {
+    if (!(e instanceof ApiError) || TRANSPORT.has(e.code)) throw e;
+    // The phone answered, but does not know this op: an older SMS Forwarder.
+  }
+  const was = S.callsOld;
+  S.callsOld = !d;
+  S.calls = (d && Array.isArray(d.calls) ? d.calls : [])
+    .filter((c) => c && c.key != null && typeof c.time === 'number')
+    .sort((a, b) => b.time - a.time);
+  S.lastSeen = S.callsAt = Date.now();
+  S.callsLoaded = true;
+  renderList();
+  if (was !== S.callsOld && S.listLoaded) await refreshList(); // mixed list <-> SMS only
+}
+const isCallUnread = (c, since) => !!c.unread && c.time > since;
+function paintTabs() {
+  const tabs = $('tabs');
+  tabs.dataset.tab = S.tab;
+  for (const b of $$('.tab', tabs)) {
+    const on = b.dataset.tab === S.tab;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  // A chat whose newest item is a missed call belongs to the Calls badge, not this one.
+  const n = { sms: S.convs.filter((c) => isUnread(c) && c.previewKind !== 'missed').length, calls: S.calls.filter((c) => isCallUnread(c, S.callsSeen)).length };
+  for (const k of ['sms', 'calls']) {
+    const el = $('badge-' + k), text = n[k] > 99 ? '99+' : String(n[k]);
+    el.hidden = !n[k];
+    if (el.textContent !== text) el.textContent = text;
+    el.setAttribute('aria-label', n[k] + ' unread');
+  }
+  $('list').hidden = S.tab !== 'sms';
+  $('calls').hidden = S.tab !== 'calls';
+  const ph = S.tab === 'sms' ? 'Search name, number or text' : 'Search name or number';
+  if ($('q').placeholder !== ph) { $('q').placeholder = ph; $('q-label').textContent = S.tab === 'sms' ? 'Search chats' : 'Search missed calls'; }
+  if (S.offline) $('off-label').hidden = !(S.tab === 'sms' ? S.convs.length : S.calls.length);
+}
+function setTab(tab) {
+  if (tab === S.tab || (tab !== 'sms' && tab !== 'calls')) return;
+  if (S.tab === 'calls') S.callsMark = S.callsSeen; // leaving: the dots have been seen
+  S.tab = tab;
+  const el = $(tab === 'sms' ? 'list' : 'calls');
+  el.classList.remove('in-l', 'in-r');
+  void el.offsetWidth;
+  el.classList.add(tab === 'calls' ? 'in-r' : 'in-l');
+  haptic('select');
+  renderList();
+  if (!S.offline && S.screen === 'list' && S.listLoaded) schedulePoll(0);
+}
+/** Newest first; calls in a row from one caller on one day become a single entry. */
+function groupCalls(calls) {
+  const out = [];
+  let g = null;
+  for (const c of calls) {
+    const day = midnight(c.time);
+    if (g && g.key === c.key && g.day === day) g.items.push(c);
+    else out.push(g = { key: c.key, day, items: [c] });
+  }
+  for (const x of out) x.id = 'g:' + (x.items[x.items.length - 1].id ?? x.key + ':' + x.items[x.items.length - 1].time);
+  return out;
+}
+const callNumber = (c) => c.number || c.raw || String(c.key);
+const callName = (c) => c.name || callNumber(c);
+const callSub = (c) => (c.name ? callNumber(c) : c.canReply === false ? 'No number to call back' : 'Not in contacts');
+function callAvatar(c, cls) {
+  const av = h('div', { class: 'av' + (cls || ''), 'data-tone': c.name ? String(c.tone ?? toneOf(c.key)) : 'call', 'aria-hidden': 'true' });
+  if (c.name) av.textContent = c.initials || initialsOf(c.name); else av.append(icon('call', cls ? 22 : 19));
+  return av;
+}
+function buildCallRow(g, unread) {
+  const c = g.items[0], n = g.items.length;
+  const av = callAvatar(c);
+  if (n > 1) av.append(h('span', { class: 'av-count' }, '×' + n));
+  const main = h('button', { type: 'button', class: 'row-main' },
+    h('span', { class: 'row-line' },
+      h('span', { class: 'row-name' }, callName(c)),
+      h('span', { class: 'row-time' }, hm(c.time)),
+      unread && h('span', { class: 'row-dot', role: 'img', 'aria-label': 'New' })),
+    h('span', { class: 'crow-sub' }, icon('missed', 14, 2.6), h('span', null, 'Missed call' + (n === 2 ? ' · twice' : n > 2 ? ' · ' + n + ' times' : ''))),
+    h('span', { class: 'crow-num' }, callSub(c)));
+  return h('div', { class: 'crow' + (unread ? ' unread' : ''), role: 'listitem', 'data-gid': g.id }, av, h('div', { class: 'row-body' }, main),
+    c.canReply !== false ? h('button', { type: 'button', class: 'crow-msg', 'aria-label': 'Message ' + callName(c) }, icon('msg', 19))
+      : h('span', { class: 'crow-msg none', 'aria-hidden': 'true' })); // keeps the times in one column
+}
+function renderCalls() {
+  const box = $('calls');
+  const q = fold(S.query.trim()), qd = q.replace(/\D/g, '');
+  const found = !q ? S.calls : S.calls.filter((c) =>
+    fold(c.name).includes(q) || fold(c.number).includes(q) ||
+    (qd.length > 1 && (String(c.number || '') + (c.raw || '') + c.key).replace(/\D/g, '').includes(qd)));
+  // Looking at the tab is what marks its calls as seen (kept in memory, like read chats).
+  if (S.tab === 'calls' && S.screen === 'list' && S.callsLoaded && S.calls.length && document.visibilityState === 'visible') {
+    S.callsSeen = Math.max(S.callsSeen, S.calls[0].time);
+  }
+  const sig = JSON.stringify([found, S.callsMark, midnight(Date.now()), S.callsLoaded, S.callsOld, S.offline, q && S.query.trim()]);
+  if (sig === S.callsSig) return;
+  S.callsSig = sig;
+  if (!S.callsLoaded) return;
+  if (!found.length) {
+    S.callGroups.clear();
+    box.replaceChildren(S.callsOld
+      ? emptyState('update', 'Calls need an update', 'Update SMS Forwarder on the phone to see calls here.')
+      : q ? h('div', { class: 'empty' }, h('b', null, 'No matches'), 'No missed call matches “' + S.query.trim() + '”.')
+      : emptyState('calls', 'No missed calls', S.offline ? 'Nothing was missed before the phone went offline.' : 'Missed calls on your Turkish number will show up here.'));
+    return;
+  }
+  if (box.firstElementChild && box.firstElementChild._key == null) box.replaceChildren(); // skeleton / empty state
+  const groups = groupCalls(found), rows = [];
+  S.callGroups = new Map(groups.map((g) => [g.id, g]));
+  let day = null;
+  for (const g of groups) {
+    if (g.day !== day) {
+      day = g.day;
+      const label = dayLabel(g.items[0].time), n = groups.reduce((a, x) => a + (x.day === day ? x.items.length : 0), 0);
+      rows.push({ key: 'day:' + day, sig: label + n, build: () => h('div', { class: 'cday' }, h('span', null, label), h('span', { class: 'cday-n' }, n + (n === 1 ? ' call' : ' calls'))) });
+    }
+    const unread = g.items.some((c) => isCallUnread(c, S.callsMark));
+    rows.push({ key: g.id, sig: JSON.stringify([g.items, unread]), build: () => buildCallRow(g, unread) });
+  }
+  patch(box, rows);
+}
+function openCallChat(c) {
+  closeSheet(true);
+  openChat(c.key, { name: c.name, number: c.number, canReply: c.canReply });
+}
+function onCallsClick(ev) {
+  if (S.offline) return;
+  const row = ev.target.closest('.crow');
+  const g = row && S.callGroups.get(row.dataset.gid);
+  if (!g) return;
+  if (ev.target.closest('.crow-msg')) { haptic('select'); openCallChat(g.items[0]); }
+  else { haptic('light'); openSheet(g); }
+}
+
+// ---- call actions: a bottom sheet (message, copy the number, call back from this device)
+const dialable = (c) => { const d = String(c.raw || c.key || '').replace(/[^\d+]/g, ''); return /^\+?\d{3,20}$/.test(d) ? d : null; };
+function openSheet(g) {
+  const c = g.items[0], n = g.items.length, num = dialable(c);
+  dismissKeyboard();
+  S.sheet = g;
+  const times = g.items.slice(0, 6).map((x) => hm(x.time)).join(', ') + (n > 6 ? ' and ' + (n - 6) + ' more' : '');
+  const act = (name, ic, label, extra, tag = 'button') => h(tag, { class: 'sheet-act', 'data-act': name, ...(tag === 'button' ? { type: 'button' } : { href: 'tel:' + num }) },
+    h('span', { class: 'sheet-ico' }, icon(ic, 19)), h('span', { class: 'grow' }, label), extra ? h('span', { class: 'sheet-extra' }, extra) : icon('chevron', 16, 2.2));
+  const ios = !!tg && tg.platform === 'ios' || /iPhone/.test(navigator.userAgent);
+  $('sheet-panel').replaceChildren(
+    h('div', { class: 'sheet-grab', 'aria-hidden': 'true' }),
+    h('div', { class: 'sheet-head' }, callAvatar(c, ' lg'),
+      h('div', { class: 'grow' }, h('h2', { id: 'sheet-name' }, callName(c)), h('div', { class: 'sheet-sub' }, callSub(c)))),
+    h('div', { class: 'sheet-calls' }, icon('missed', 15, 2.6),
+      h('span', null, (n > 1 ? n + ' missed calls' : 'Missed call') + ' · ' + dayLabel(c.time) + ' ' + times)),
+    h('div', { class: 'sheet-acts' },
+      c.canReply !== false ? act('msg', 'msg', c.hasChat ? 'Open SMS chat' : 'Send an SMS') : null,
+      num ? act('copy', 'copy', 'Copy number', callNumber(c)) : null,
+      num ? act('call', 'dial', ios ? 'Call from this iPhone' : 'Call from this device', null, 'a') : null,
+      !num && c.canReply === false ? h('p', { class: 'sheet-note' }, 'This caller didn’t share a number, so there is nothing to message or call back.') : null),
+    h('button', { type: 'button', class: 'btn ghost wide sheet-close', 'data-act': 'close' }, 'Close'));
+  const wrap = $('sheet');
+  clearTimeout(sheetTimer);
+  wrap.hidden = false;
+  void wrap.offsetWidth;
+  wrap.classList.add('open');
+  const first = $('sheet-panel').querySelector('.sheet-act, .sheet-close');
+  if (first && matchMedia('(pointer: fine)').matches) first.focus({ preventScroll: true });
+}
+let sheetTimer;
+function closeSheet(now) {
+  const wrap = $('sheet');
+  if (!S.sheet && wrap.hidden) return;
+  S.sheet = null;
+  wrap.classList.remove('open');
+  clearTimeout(sheetTimer);
+  if (now) wrap.hidden = true; else sheetTimer = setTimeout(() => { wrap.hidden = true; }, 300);
+}
+async function onSheetClick(ev) {
+  const g = S.sheet, b = ev.target.closest('[data-act]');
+  if (!g || !b) return;
+  const c = g.items[0], act = b.dataset.act, num = dialable(c);
+  if (act === 'close') return closeSheet();
+  if (act === 'msg') { haptic('select'); return openCallChat(c); }
+  // Not every Telegram client hands tel: links to the dialer, so calling copies the number as well.
+  const ok = num && await copyText(num);
+  if (act === 'copy') {
+    if (!ok) return toast('Could not copy the number');
+    haptic('success');
+    toast('Number copied');
+  } else if (ok) toast('Opening the dialer. The number is copied too.');
+  closeSheet();
 }
 async function enterApp(haveStatus) {
   paintStatus();
   if (!S.listLoaded) skeleton();
+  if (!S.callsLoaded) skeleton($('calls'));
+  paintTabs();
   show('list');
   try {
     if (!haveStatus) await loadStatus();
     S.statusAt = Date.now();
+    // Calls first: the answer tells whether this phone can split SMS from calls at all, and the
+    // Calls badge is right from the start.
+    await refreshCalls();
     await refreshList();
     schedulePoll(5000);
   } catch (e) { handleErr(e); }
@@ -641,7 +889,11 @@ async function poll() {
   try {
     if (scr === 'phone') await loadStatus();
     else if (scr === 'list') {
-      await refreshList();
+      // The tab in view every 5 s; the other one every 30 s, which keeps its badge honest.
+      // A phone without the calls op is asked again once a minute, in case it got updated.
+      const now = Date.now();
+      if (S.tab === 'sms' || now - S.listAt > 30000) await refreshList();
+      if (now - S.callsAt > (S.callsOld ? 60000 : S.tab === 'calls' ? 0 : 30000)) await refreshCalls();
       if (Date.now() - (S.statusAt || 0) > 60000) await loadStatus();
     } else await refreshThread(false);
   } catch (e) { handleErr(e); }
@@ -661,8 +913,9 @@ function goOffline() {
     if (document.visibilityState !== 'visible' || S.probing) return;
     if (--S.countdown <= 0) probe(); else paintOffline();
   }, 1000);
-  if (!S.listLoaded) { S.listLoaded = true; }
-  S.listSig = '';
+  S.listLoaded = S.callsLoaded = true;
+  S.listSig = S.callsSig = '';
+  closeSheet(true);
   paintOffline();
   renderList();
 }
@@ -670,7 +923,7 @@ function stopOffline() {
   S.offline = false; S.probing = false;
   clearInterval(offTimer);
   document.body.classList.remove('offline');
-  $('off-wrap').hidden = true;
+  $('off-wrap').hidden = $('off-label').hidden = true;
   paintStatus();
   renderPhone();
 }
@@ -687,7 +940,7 @@ function paintOffline() {
   const count = S.probing ? 'Checking…' : 'Retrying automatically in ' + S.countdown + ' s';
   $('off-count').textContent = count;
   $('off-retry').disabled = S.probing;
-  $('off-label').hidden = !S.convs.length;
+  $('off-label').hidden = !(S.tab === 'sms' ? S.convs.length : S.calls.length);
   for (const el of $$('.off-bar-text')) el.textContent = 'Phone offline · ' + (S.probing ? 'checking…' : 'retrying in ' + S.countdown + ' s');
 }
 async function probe() {
@@ -698,6 +951,7 @@ async function probe() {
   if (await S.relay.ping()) {
     try {
       await loadStatus();
+      await refreshCalls();
       await refreshList();
       ok = true;
     } catch (e) { err = e; }
@@ -706,7 +960,7 @@ async function probe() {
   S.probing = false;
   if (ok || (err && err.code !== 'offline' && err.code !== 'bad-response')) {
     stopOffline();
-    S.listSig = '';
+    S.listSig = S.callsSig = '';
     renderList();
     if (err) return handleErr(err);
     haptic('success');
@@ -720,7 +974,7 @@ async function probe() {
 
 // ---------------------------------------------------------------- chat
 function paintChatHeader(info) {
-  const c = S.convs.find((x) => x.key === S.chatKey) || {};
+  const c = S.convs.find((x) => x.key === S.chatKey) || S.calls.find((x) => x.key === S.chatKey) || {};
   const name = info.name || c.name || info.number || c.number || S.chatKey;
   const number = info.number || c.number || '';
   const av = $('chat-av');
@@ -1210,6 +1464,15 @@ function wire() {
   for (const el of $$('[data-icon]')) el.innerHTML = svg(el.dataset.icon, +el.dataset.size || 18, +el.dataset.sw || 2);
   buildPairing();
   $('list').addEventListener('click', onListClick);
+  $('calls').addEventListener('click', onCallsClick);
+  $('tabs').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (b) setTab(b.dataset.tab); });
+  $('tabs').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    setTab(e.key === 'ArrowLeft' ? 'sms' : 'calls');
+    $('tab-' + S.tab).focus();
+  });
+  $('sheet-panel').addEventListener('click', onSheetClick);
+  $('sheet-dim').addEventListener('click', () => closeSheet());
   $('q').addEventListener('input', (e) => { S.query = e.target.value; renderList(); });
   $('fab').addEventListener('click', () => { haptic('light'); openNew(); });
   $('btn-more').addEventListener('click', openPhone);

@@ -157,7 +157,7 @@ function pingRace(hosts, msFor) {
 /** Errors that may only mean "wrong host": the phone may be answering on another candidate. */
 const HOST_ERRORS = new Set(['offline', 'bad-response', 'bad-key']);
 /** Operations that are safe to send again on another host. */
-const IDEMPOTENT = new Set(['status', 'list', 'thread', 'contacts']);
+const IDEMPOTENT = new Set(['status', 'list', 'calls', 'thread', 'contacts']);
 const RACE_MS = 4000;
 
 export class Relay {

@@ -10,9 +10,9 @@
 <meta name="format-detection" content="telephone=no">
 <title>SMS Forwarder</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="app.css?v=5">
+<link rel="stylesheet" href="app.css?v=6">
 <script src="https://telegram.org/js/telegram-web-app.js?65"></script>
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </head>
 <body>
 <div id="app">
@@ -70,11 +70,6 @@
         <span class="e2e"><span data-icon="lock" data-size="13" data-sw="2.2"></span><span class="e2e-long">Encrypted</span></span>
         <span class="chev" data-icon="chevron" data-size="16" data-sw="2.2"></span>
       </button>
-      <div class="search">
-        <label for="q" class="sr">Search chats</label>
-        <span class="search-ico" data-icon="search" data-size="18"></span>
-        <input id="q" type="search" placeholder="Search name, number or text" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
-      </div>
     </div>
     <div class="off-wrap" id="off-wrap" hidden>
       <div class="card off-card" role="status">
@@ -92,10 +87,23 @@
           <span class="off-count" id="off-count"></span>
         </div>
       </div>
-      <div class="sect" id="off-label">Last received · read only</div>
     </div>
+    <div class="tabs-wrap">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Messages or calls" data-tab="sms">
+        <span class="tabs-thumb" aria-hidden="true"></span>
+        <button type="button" class="tab" id="tab-sms" role="tab" data-tab="sms" aria-selected="true" aria-controls="list"><span class="tab-label">Messages</span><span class="tab-badge" id="badge-sms" hidden></span></button>
+        <button type="button" class="tab" id="tab-calls" role="tab" data-tab="calls" aria-selected="false" aria-controls="calls" tabindex="-1"><span class="tab-label">Calls</span><span class="tab-badge" id="badge-calls" hidden></span></button>
+      </div>
+    </div>
+    <div class="search">
+      <label for="q" class="sr" id="q-label">Search chats</label>
+      <span class="search-ico" data-icon="search" data-size="18"></span>
+      <input id="q" type="search" placeholder="Search name, number or text" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    </div>
+    <div class="sect off-label" id="off-label" hidden>Last received · read only</div>
     <div class="list-card" id="list-card">
-      <div class="list-scroll" id="list" role="list" aria-live="off"></div>
+      <div class="list-scroll" id="list" role="list" aria-labelledby="tab-sms" aria-live="off"></div>
+      <div class="list-scroll" id="calls" role="list" aria-labelledby="tab-calls" aria-live="off" hidden></div>
     </div>
     <button type="button" class="fab" id="fab"><span data-icon="pencil" data-size="19" data-sw="2.2"></span>New SMS</button>
   </section>
@@ -173,6 +181,12 @@
       <p class="hint phone-foot">Removes the pairing code from this device only. Your phone keeps forwarding SMS to Telegram.</p>
     </div>
   </section>
+
+  <!-- Call actions (bottom sheet) -->
+  <div class="sheet-wrap" id="sheet" hidden>
+    <div class="sheet-dim" id="sheet-dim"></div>
+    <div class="sheet" id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-name"></div>
+  </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

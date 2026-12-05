@@ -41,7 +41,7 @@ phone owner's Telegram account is served. Requests carry a timestamp and a one-t
 | --- | --- |
 | `index.html` | Markup and the Content-Security-Policy |
 | `app.css` | "Daylight" theme and a dark variant that follows Telegram's colour scheme |
-| `app.js` | Screens: pairing, conversations, chat, new SMS, offline state, phone status |
+| `app.js` | Screens: pairing, Messages and Calls tabs, chat, new SMS, offline state, phone status |
 | `api.js` | Telegram bridge, storage, encrypted transport |
 | `crypto.js` | HKDF + AES-GCM envelopes (WebCrypto) |
 | `PROTOCOL.md` | Mini App ↔ phone protocol |
